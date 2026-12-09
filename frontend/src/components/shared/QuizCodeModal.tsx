@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { FiX, FiCopy, FiTrash2, FiToggleLeft, FiToggleRight, FiRefreshCw } from 'react-icons/fi';
 import api from '../../services/api';
+import { getErrorMessage } from '../../utils/errorMessage';
 import toast from 'react-hot-toast';
 
 interface QuizCode {
@@ -33,6 +34,7 @@ const QuizCodeModal = ({ isOpen, onClose, quizId, courseId, quizTitle }: QuizCod
       setCodes(response.data.data || []);
     } catch (error) {
       console.error('Failed to fetch codes:', error);
+      toast.error(getErrorMessage(error, 'Failed to load exam codes.'));
     } finally {
       setLoading(false);
     }
@@ -55,7 +57,7 @@ const QuizCodeModal = ({ isOpen, onClose, quizId, courseId, quizTitle }: QuizCod
       fetchCodes();
       setMaxAttempts('');
     } catch (error: any) {
-      toast.error(error.response?.data?.error?.message || 'Failed to generate code');
+      toast.error(getErrorMessage(error, 'Failed to generate exam code.'));
     } finally {
       setGenerating(false);
     }
@@ -72,7 +74,7 @@ const QuizCodeModal = ({ isOpen, onClose, quizId, courseId, quizTitle }: QuizCod
       toast.success(currentStatus ? 'Code deactivated' : 'Code activated');
       fetchCodes();
     } catch (error: any) {
-      toast.error('Failed to update code status');
+      toast.error(getErrorMessage(error, 'Failed to update code status.'));
     }
   };
 
@@ -84,7 +86,7 @@ const QuizCodeModal = ({ isOpen, onClose, quizId, courseId, quizTitle }: QuizCod
       toast.success('Code deleted');
       fetchCodes();
     } catch (error: any) {
-      toast.error('Failed to delete code');
+      toast.error(getErrorMessage(error, 'Failed to delete code.'));
     }
   };
 

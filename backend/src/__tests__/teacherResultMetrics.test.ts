@@ -8,7 +8,7 @@ jest.mock('../config/supabase', () => ({ supabase: { from: mockFrom } }));
 jest.mock('../services/authService', () => ({ assertStudentEmailPolicy: jest.fn() }));
 import { analyticsService } from '../services/analyticsService';
 import { quizService } from '../services/quizService';
-import { finalResultPercentage, summarizeResults } from '../services/resultMetrics';
+import { finalResultMarks, finalResultPercentage, summarizeResults } from '../services/resultMetrics';
 
 type Row = Record<string, any>;
 function database(attempts: Row[], quizzes: Row[] = [{ id: 'exam', title: 'Exam', course_id: 'course', teacher_id: 'teacher' }]) {
@@ -54,45 +54,47 @@ const attempt = (id: string, grade: number | null, extra: Row = {}) => ({
 
 beforeEach(() => mockFrom.mockReset());
 
-test('final grades replace automatic marks, retain zero and exclude pending, active or invalid results', () => {
+test('teacher grades and marks retain zero and exclude pending, active or invalid results', () => {
   expect(finalResultPercentage(attempt('a', 80))).toBe(80);
+  expect(finalResultMarks(attempt('a', 80))).toEqual({ obtainedMarks: 8, maxMarks: 10 });
   expect(finalResultPercentage(attempt('zero', 0, { score: 10 }))).toBe(0);
+  expect(finalResultMarks(attempt('zero', 0, { score: 10 }))).toEqual({ obtainedMarks: 0, maxMarks: 10 });
   for (const row of [attempt('pending', null), attempt('active', 100, { status: 'in-progress' }),
     attempt('invalid', NaN), attempt('invalid', 101), attempt('invalid', Infinity)]) {
     expect(finalResultPercentage(row)).toBeNull();
+    expect(finalResultMarks(row)).toBeNull();
   }
   expect(finalResultPercentage(attempt('topic', null, { topic_id: 'topic', score: 2, max_score: 3 }))).toBeCloseTo(66.6667);
-  expect(summarizeResults([attempt('pending', null)])).toMatchObject({ avgScore: null, passRate: null, pendingReviews: 1 });
-  expect(summarizeResults([attempt('boundary', 60), attempt('below', 59.9)])).toMatchObject({ avgScore: 60, passRate: 50 });
+  expect(finalResultMarks(attempt('topic', null, { topic_id: 'topic', score: 2, max_score: 3 }))).toEqual({ obtainedMarks: 2, maxMarks: 3 });
+  expect(summarizeResults([attempt('pending', null)])).toMatchObject({ avgScore: null, avgMarks: null, passRate: null, pendingReviews: 1 });
+  expect(summarizeResults([attempt('boundary', 60), attempt('below', 59.9)])).toMatchObject({ avgScore: 60, passRate: 50, reviewedAttempts: 2 });
 });
 
-test('only completed, valid immutable all-MCQ snapshots contribute automatic percentages', () => {
+test('teacher exams are NEVER auto-graded (both MCQ-only and mixed exams remain pending until teacher grades)', () => {
   const question = { options: ['Right', 'Wrong'], correctAnswer: 0 };
-  const completed = attempt('automatic', null, { score: 1, max_score: 1, teacher_quiz_snapshot: { questions: [question] } });
-  expect(finalResultPercentage(completed)).toBe(100);
-  expect(finalResultPercentage({ ...completed, score: 0 })).toBe(0);
-  expect(finalResultPercentage({ ...completed, teacher_grade: 0 })).toBe(0);
-  for (const invalid of [
-    { status: 'in-progress' }, { score: NaN }, { score: 2 }, { max_score: 0 }, { max_score: 2 }, { teacher_grade: 101 },
-    { teacher_quiz_snapshot: null }, { teacher_quiz_snapshot: { questions: [] } },
-    { teacher_quiz_snapshot: { questions: [{ ...question, questionType: 'shortAnswer' }] } },
-    { teacher_quiz_snapshot: { questions: [{ ...question, options: [] }] } },
-    { teacher_quiz_snapshot: { questions: [{ ...question, questionType: 'unknown' }] } },
-    { teacher_quiz_snapshot: { questions: [question, { questionType: 'shortAnswer', options: [] }] }, max_score: 2 },
-    { teacher_quiz_snapshot: { questions: [{ ...question, correctAnswer: -1 }] } },
-    { teacher_quiz_snapshot: { questions: [{ ...question, points: 0 }] } },
-  ]) expect(finalResultPercentage({ ...completed, ...invalid })).toBeNull();
-
+  const mcqOnly = attempt('mcq-only', null, { score: 1, max_score: 1, teacher_quiz_snapshot: { questions: [question] } });
   const weighted = attempt('weighted', null, {
     score: 3,
     max_score: 5,
     teacher_quiz_snapshot: { questions: [{ ...question, points: 2 }, { ...question, points: 3 }] },
   });
-  expect(finalResultPercentage(weighted)).toBe(60);
-  expect(finalResultPercentage({ ...weighted, max_score: 2 })).toBeNull();
+  const mixed = attempt('mixed', null, {
+    score: 1,
+    max_score: 2,
+    teacher_quiz_snapshot: { questions: [question, { questionType: 'shortAnswer', options: [] }] },
+  });
+
+  for (const ungraded of [mcqOnly, weighted, mixed]) {
+    expect(finalResultPercentage(ungraded)).toBeNull();
+    expect(finalResultMarks(ungraded)).toBeNull();
+  }
+
+  // Once the teacher assigns marks, exact marks are returned
+  expect(finalResultMarks({ ...weighted, teacher_marks: 3.5, teacher_grade: 70 })).toEqual({ obtainedMarks: 3.5, maxMarks: 5 });
+  expect(finalResultMarks({ ...weighted, teacher_marks: 0, teacher_grade: 0 })).toEqual({ obtainedMarks: 0, maxMarks: 5 });
 });
 
-test('overview, analytics, course performance and learner metrics agree and reflect subsequent grade edits', async () => {
+test('overview, analytics, course performance and learner metrics agree and reflect subsequent teacher mark edits', async () => {
   const { rows } = database([
     attempt('graded', 80), attempt('zero', 0, { score: 10 }), attempt('pending', null),
     attempt('active', 100, { status: 'in-progress' }),
@@ -103,33 +105,33 @@ test('overview, analytics, course performance and learner metrics agree and refl
   ]);
   const overview = await analyticsService.getTeacherStats('teacher');
   const analytics = await quizService.getTeacherAnalytics('teacher');
-  expect(overview).toMatchObject({ avgStudentScore: 40, passRate: 50, reviewedAttempts: 2, pendingReviews: 1 });
-  expect(analytics).toMatchObject({ avgScore: 40, passRate: 50, totalAttempts: 3, reviewedAttempts: 2, pendingReviews: 1 });
-  expect(analytics.weeklyData[3]).toMatchObject({ attempts: 3, avgScore: 40 });
+  expect(overview).toMatchObject({ avgMarks: 4, avgMaxMarks: 10, avgStudentScore: 40, passRate: 50, reviewedAttempts: 2, pendingReviews: 1 });
+  expect(analytics).toMatchObject({ avgMarks: 4, avgMaxMarks: 10, avgScore: 40, passRate: 50, totalAttempts: 3, reviewedAttempts: 2, pendingReviews: 1 });
+  expect(analytics.weeklyData[3]).toMatchObject({ attempts: 3, avgMarks: 4, avgMaxMarks: 10, avgScore: 40 });
   expect(analytics.scoreDistribution.map(bucket => bucket.count)).toEqual([1, 0, 1, 0]);
-  await expect(analyticsService.getTeacherCoursePerformance('teacher')).resolves.toMatchObject([{ avgScore: 40, passRate: 50, completionRate: 75 }]);
-  await expect(quizService.getStudentAnalytics('student')).resolves.toMatchObject({ avgScore: 40, passRate: 50, pendingReviews: 1 });
-  await expect(analyticsService.getDashboardStats('student')).resolves.toMatchObject({ averageScore: 40, passRate: 50, pendingReviews: 1 });
+  await expect(analyticsService.getTeacherCoursePerformance('teacher')).resolves.toMatchObject([{ avgMarks: 4, avgMaxMarks: 10, avgScore: 40, passRate: 50, completionRate: 75 }]);
+  await expect(quizService.getStudentAnalytics('student')).resolves.toMatchObject({ avgMarks: 4, avgMaxMarks: 10, avgScore: 40, passRate: 50, pendingReviews: 1 });
+  await expect(analyticsService.getDashboardStats('student')).resolves.toMatchObject({ avgMarks: 4, avgMaxMarks: 10, averageScore: 40, passRate: 50, pendingReviews: 1 });
 
-  await quizService.gradeSubmission('graded', 'teacher', 50, 'Adjusted after review');
-  await expect(analyticsService.getTeacherStats('teacher')).resolves.toMatchObject({ avgStudentScore: 25, passRate: 0 });
-  await expect(quizService.getTeacherAnalytics('teacher')).resolves.toMatchObject({ avgScore: 25, passRate: 0 });
-  await expect(analyticsService.getTeacherCoursePerformance('teacher')).resolves.toMatchObject([{ avgScore: 25, passRate: 0 }]);
-  await expect(quizService.getStudentAnalytics('student')).resolves.toMatchObject({ avgScore: 25, passRate: 0 });
-  expect(rows.quiz_attempts.find(row => row.id === 'graded')).toMatchObject({ teacher_grade: 50, score: 0, max_score: 10 });
+  await quizService.gradeSubmission('graded', 'teacher', undefined, 'Adjusted after review', undefined, 5);
+  await expect(analyticsService.getTeacherStats('teacher')).resolves.toMatchObject({ avgMarks: 2.5, avgMaxMarks: 10, avgStudentScore: 25, passRate: 0 });
+  await expect(quizService.getTeacherAnalytics('teacher')).resolves.toMatchObject({ avgMarks: 2.5, avgMaxMarks: 10, avgScore: 25, passRate: 0 });
+  await expect(analyticsService.getTeacherCoursePerformance('teacher')).resolves.toMatchObject([{ avgMarks: 2.5, avgMaxMarks: 10, avgScore: 25, passRate: 0 }]);
+  await expect(quizService.getStudentAnalytics('student')).resolves.toMatchObject({ avgMarks: 2.5, avgMaxMarks: 10, avgScore: 25, passRate: 0 });
+  expect(rows.quiz_attempts.find(row => row.id === 'graded')).toMatchObject({ teacher_marks: 5, teacher_grade: 50, score: 0, max_score: 10 });
 });
 
-test('analytics queries select the immutable snapshot and count MCQ completion while excluding mixed exams', async () => {
+test('analytics queries keep both ungraded MCQ and mixed teacher exams pending until teacher grades', async () => {
   const question = { options: ['Right', 'Wrong'], correctAnswer: 0 };
   database([
-    attempt('automatic', null, { score: 1, max_score: 1, teacher_quiz_snapshot: { questions: [question] } }),
-    attempt('written', null, { score: 2, max_score: 2, teacher_quiz_snapshot: { questions: [question, { questionType: 'shortAnswer', options: [] }] } }),
+    attempt('mcq-ungraded', null, { score: 0, max_score: 1, teacher_quiz_snapshot: { questions: [question] } }),
+    attempt('written-ungraded', null, { score: 0, max_score: 2, teacher_quiz_snapshot: { questions: [question, { questionType: 'shortAnswer', options: [] }] } }),
   ]);
-  await expect(analyticsService.getTeacherStats('teacher')).resolves.toMatchObject({ avgStudentScore: 100, passRate: 100, pendingReviews: 1 });
-  await expect(quizService.getTeacherAnalytics('teacher')).resolves.toMatchObject({ avgScore: 100, passRate: 100, totalAttempts: 2, pendingReviews: 1 });
-  await expect(analyticsService.getTeacherCoursePerformance('teacher')).resolves.toMatchObject([{ avgScore: 100, passRate: 100 }]);
-  await expect(quizService.getStudentAnalytics('student')).resolves.toMatchObject({ avgScore: 100, passRate: 100, pendingReviews: 1 });
-  await expect(analyticsService.getDashboardStats('student')).resolves.toMatchObject({ averageScore: 100, passRate: 100, pendingReviews: 1 });
+  await expect(analyticsService.getTeacherStats('teacher')).resolves.toMatchObject({ avgMarks: null, avgStudentScore: null, passRate: null, pendingReviews: 2 });
+  await expect(quizService.getTeacherAnalytics('teacher')).resolves.toMatchObject({ avgMarks: null, avgScore: null, passRate: null, totalAttempts: 2, pendingReviews: 2 });
+  await expect(analyticsService.getTeacherCoursePerformance('teacher')).resolves.toMatchObject([{ avgMarks: null, avgScore: null, passRate: null }]);
+  await expect(quizService.getStudentAnalytics('student')).resolves.toMatchObject({ avgMarks: null, avgScore: null, passRate: null, pendingReviews: 2 });
+  await expect(analyticsService.getDashboardStats('student')).resolves.toMatchObject({ avgMarks: null, averageScore: null, passRate: null, pendingReviews: 2 });
 });
 
 test('metrics read every page and batch quiz IDs instead of silently truncating large classes', async () => {

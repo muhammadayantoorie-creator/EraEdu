@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useAuthStore } from '../../../store/authStore';
 import api from '../../../services/api';
 import { Link, useLocation } from 'react-router-dom';
+import toast from 'react-hot-toast';
+import { getErrorMessage } from '../../../utils/errorMessage';
 
 interface Metrics { users: number; courses: number; quizzes: number; attempts: number; violations: number; suspendedUsers: number; roles: Record<string, number>; roleTotal: number; }
 interface PlatformUser { _id: string; name: string; email: string; role: 'student' | 'teacher' | 'admin'; created_at: string; is_suspended: boolean; }
@@ -36,7 +38,7 @@ const AdminOverview = () => {
       if (!Number.isSafeInteger(data.data?.courses) || data.data.courses < 0) throw new Error('Course count is unavailable. Please retry.');
       setMetrics(data.data);
     }
-    catch (error: any) { setOverviewError(error.response?.data?.error?.message || error.message || 'Could not load platform metrics.'); }
+    catch (error: any) { setOverviewError(getErrorMessage(error, 'Could not load platform metrics.')); }
   };
   useEffect(() => { if (!isUsersView) void loadOverview(); }, [isUsersView]);
   useEffect(() => { if (!isUsersView) api.get('/admin/integrity-events').then(({ data }) => setIntegrityEvents(data.data || [])).catch(() => setIntegrityEvents([])); }, [isUsersView]);
@@ -50,7 +52,7 @@ const AdminOverview = () => {
       setUsers(data.data || []); setUsersTotal(data.pagination?.total || 0);
     } catch (error: any) {
       if (requestId !== usersRequestRef.current) return;
-      setUsersError(error.response?.data?.error?.message || 'Could not load users.');
+      setUsersError(getErrorMessage(error, 'Could not load users.'));
     } finally { if (requestId === usersRequestRef.current) setUsersLoading(false); }
   };
   useEffect(() => {
@@ -69,7 +71,7 @@ const AdminOverview = () => {
       setFeedback(data.data);
     } catch (error: any) {
       setFeedback([]);
-      setFeedbackError(error.response?.data?.error?.message || error.message || 'Could not load student feedback.');
+      setFeedbackError(getErrorMessage(error, 'Could not load student feedback.'));
     } finally { setFeedbackLoading(false); }
   };
   useEffect(() => { if (!isUsersView) void loadFeedback(); }, [isUsersView]);
@@ -79,7 +81,10 @@ const AdminOverview = () => {
     try {
       const { data } = await api.patch(`/admin/users/${user._id}`, update);
       setUsers((current) => current.map((entry) => entry._id === user._id ? data.data : entry));
+      toast.success('User account updated.');
       if (!isUsersView) await loadOverview();
+    } catch (error: any) {
+      toast.error(getErrorMessage(error, 'Failed to update user account.'));
     } finally { setSavingUser(null); }
   };
 

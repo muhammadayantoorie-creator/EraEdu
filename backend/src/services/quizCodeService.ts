@@ -72,7 +72,17 @@ export const quizCodeService = {
       .single();
 
     if (error || !quiz) {
-      throw new Error('Invalid exam code');
+      throw Object.assign(
+        new Error('Incorrect exam code. Please check the 4-digit code from your teacher and try again.'),
+        { statusCode: 404 }
+      );
+    }
+
+    if (quiz.is_active === false) {
+      throw Object.assign(
+        new Error('This exam is currently inactive. Please contact your teacher.'),
+        { statusCode: 403 }
+      );
     }
 
     // If quiz is tied to a course, only enrolled students can access it

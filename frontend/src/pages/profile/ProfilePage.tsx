@@ -5,6 +5,7 @@ import { UserCircleIcon, PencilIcon, XMarkIcon, CheckIcon } from '@heroicons/rea
 import { useForm } from 'react-hook-form';
 import toast from 'react-hot-toast';
 import api from '../../services/api';
+import { getErrorMessage } from '../../utils/errorMessage';
 
 type Organization = {
   id: string;
@@ -41,8 +42,8 @@ const OrganizationCard = () => {
         const memberResponse = await api.get(`/organizations/${managed.id}/members`);
         setMembers(memberResponse.data.data || []);
       } else setMembers([]);
-    } catch {
-      toast.error('Unable to load organization details.');
+    } catch (error) {
+      toast.error(getErrorMessage(error, 'Unable to load organization details.'));
     } finally {
       setLoading(false);
     }
@@ -58,7 +59,7 @@ const OrganizationCard = () => {
       toast.success('Organization created.');
       await loadOrganizations();
     } catch (error: any) {
-      toast.error(error.response?.data?.error?.message || 'Unable to create organization.');
+      toast.error(getErrorMessage(error, 'Unable to create organization.'));
     }
   };
 
@@ -72,7 +73,7 @@ const OrganizationCard = () => {
       toast.success(response.data.data.alreadyMember ? 'That teacher is already on your team.' : 'Teacher added to your organization.');
       await loadOrganizations();
     } catch (error: any) {
-      toast.error(error.response?.data?.error?.message || 'Unable to add teacher.');
+      toast.error(getErrorMessage(error, 'Unable to add teacher.'));
     }
   };
 
@@ -136,7 +137,7 @@ const ProfilePage: React.FC = () => {
       toast.success('Profile updated successfully');
       setIsEditing(false);
     } catch (error) {
-      toast.error('Failed to update profile');
+      toast.error(getErrorMessage(error, 'Failed to update profile. Please try again.'));
     }
   };
 

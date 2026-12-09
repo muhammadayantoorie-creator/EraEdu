@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit",
     "test:integrity": "node --experimental-strip-types --test verification/integrityOutbox.test.mjs verification/facePresence.test.mjs",
     "test:exam-save": "node --experimental-strip-types --test verification/examSaveSession.test.mjs verification/questionAssessment.test.mjs",
-    "test:submissions": "node --experimental-strip-types --test verification/submissionView.test.mjs verification/adminLearningView.test.mjs",
+    "test:submissions": "node --experimental-strip-types --test verification/submissionView.test.mjs verification/adminLearningView.test.mjs verification/errorMessage.test.mjs",
     "test:hosting": "node --test verification/hostingRoutes.test.mjs",
     "test:session": "node --test verification/sessionAccount.test.mjs",
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",

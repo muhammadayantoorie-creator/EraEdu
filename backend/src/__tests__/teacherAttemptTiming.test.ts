@@ -180,7 +180,7 @@ describe('teacher attempt timing service boundary', () => {
       .rejects.toMatchObject({ statusCode: 409 });
     expect(mockRpc).toHaveBeenCalledWith('teacher_attempt_action', expect.objectContaining({
       p_action: 'answer',
-      p_answers: [expect.objectContaining({ selectedAnswer: 2, isCorrect: true })],
+      p_answers: [expect.objectContaining({ selectedAnswer: 2, isCorrect: null })],
     }));
   });
 });

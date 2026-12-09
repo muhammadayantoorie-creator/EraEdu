@@ -9,8 +9,8 @@ import { canReleaseStudentResult } from '../services/resultReleasePolicy';
 import { quizService } from '../services/quizService';
 import { analyticsService } from '../services/analyticsService';
 
-const reviewed = { id: 'a', user_id: 'student-1', quiz_id: 'exam', status: 'completed', teacher_grade: 33, score: 1, max_score: 3, completed_at: '2030-01-01' };
-const pending = { ...reviewed, id: 'b', teacher_grade: null, score: 3 };
+const reviewed = { id: 'a', user_id: 'student-1', quiz_id: 'exam', status: 'completed', teacher_grade: 33, teacher_marks: 1, score: 0, max_score: 3, completed_at: '2030-01-01' };
+const pending = { ...reviewed, id: 'b', teacher_grade: null, teacher_marks: null, score: 0 };
 function setup(rows: any[], failure: any = null) {
   const eq = jest.fn();
   mockFrom.mockImplementation(table => {
@@ -29,33 +29,34 @@ beforeEach(() => mockFrom.mockReset());
 test('one shared policy denies premature/invalid grades and preserves reviewed zero and topic completion', () => {
   expect(canReleaseStudentResult({ ...reviewed, status: 'in-progress' })).toBe(false);
   expect(canReleaseStudentResult(pending)).toBe(false);
-  expect(canReleaseStudentResult({ ...reviewed, teacher_grade: NaN })).toBe(false);
-  expect(canReleaseStudentResult({ ...reviewed, teacher_grade: 0 })).toBe(true);
+  expect(canReleaseStudentResult({ ...reviewed, teacher_grade: NaN, teacher_marks: null })).toBe(false);
+  expect(canReleaseStudentResult({ ...reviewed, teacher_grade: 0, teacher_marks: 0 })).toBe(true);
   expect(canReleaseStudentResult({ ...pending, topic_id: 'topic' })).toBe(true);
 });
-test('student chart and dashboard exclude unreleased scores and use the published teacher percentage', async () => {
+test('student chart and dashboard exclude unreleased scores and use teacher-assigned marks', async () => {
   const eq = setup([reviewed, pending]);
   await expect(quizService.getStudentAnalytics('student-1')).resolves.toMatchObject({
-    totalQuizzes: 2, pendingReviews: 1, avgScore: 33, passRate: 0, performanceData: [{ week: 'Exam 1', score: 33 }],
+    totalQuizzes: 2, pendingReviews: 1, avgMarks: 1, avgMaxMarks: 3, totalMarksObtained: 1, totalMarksPossible: 3,
+    performanceData: [{ week: 'Exam 1', marks: 1, maxMarks: 3 }],
   });
-  await expect(analyticsService.getDashboardStats('student-1')).resolves.toMatchObject({ averageScore: 33, pendingReviews: 1 });
+  await expect(analyticsService.getDashboardStats('student-1')).resolves.toMatchObject({ avgMarks: 1, avgMaxMarks: 3, pendingReviews: 1 });
   expect(eq).toHaveBeenCalledWith('user_id', 'student-1');
 });
 test.each([{ rows: [] }, { rows: [pending] }])('no released score is unavailable, never a fabricated zero (%j)', async ({ rows }) => {
   setup(rows);
-  await expect(quizService.getStudentAnalytics('student-1')).resolves.toMatchObject({ avgScore: null, passRate: null, performanceData: [] });
-  await expect(analyticsService.getDashboardStats('student-1')).resolves.toMatchObject({ averageScore: null });
+  await expect(quizService.getStudentAnalytics('student-1')).resolves.toMatchObject({ avgScore: null, avgMarks: null, passRate: null, performanceData: [] });
+  await expect(analyticsService.getDashboardStats('student-1')).resolves.toMatchObject({ averageScore: null, avgMarks: null });
 });
 test('a reviewed zero remains a genuine zero', async () => {
-  setup([{ ...reviewed, score: 0, teacher_grade: 0 }]);
-  await expect(quizService.getStudentAnalytics('student-1')).resolves.toMatchObject({ avgScore: 0 });
-  await expect(analyticsService.getDashboardStats('student-1')).resolves.toMatchObject({ averageScore: 0 });
+  setup([{ ...reviewed, score: 0, teacher_grade: 0, teacher_marks: 0 }]);
+  await expect(quizService.getStudentAnalytics('student-1')).resolves.toMatchObject({ avgScore: 0, avgMarks: 0 });
+  await expect(analyticsService.getDashboardStats('student-1')).resolves.toMatchObject({ averageScore: 0, avgMarks: 0 });
 });
-test('legacy active graded history stays pending; completed reviewed history stays 33%', async () => {
+test('legacy active graded history stays pending; completed reviewed history shows exact assigned marks', async () => {
   setup([{ ...reviewed, status: 'in-progress' }, reviewed]);
   const history = await quizService.getQuizHistory('student-1');
-  expect(history[0]).toMatchObject({ score: null, correctAnswers: null, reviewStatus: 'pending' });
-  expect(history[1]).toMatchObject({ score: 33, correctAnswers: 1, reviewStatus: 'reviewed' });
+  expect(history[0]).toMatchObject({ score: null, obtainedMarks: null, correctAnswers: null, reviewStatus: 'pending' });
+  expect(history[1]).toMatchObject({ obtainedMarks: 1, maxScore: 3, correctAnswers: 1, reviewStatus: 'reviewed' });
 });
 test('failed analytics reads reject instead of returning believable zero totals', async () => {
   setup([], { message: 'storage unavailable' });

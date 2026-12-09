@@ -99,7 +99,6 @@ requirements(table_name, columns_csv, source) AS (VALUES
  ('quiz_attempts','quiz_attempts_topic_id_fkey','025'),
  ('teacher_quizzes','teacher_quizzes_course_id_fkey','025')
 ), triggers(table_name,trigger_name,function_name,source) AS (VALUES
- ('teacher_quizzes','enforce_free_assessment_trial_limit_on_create','enforce_free_assessment_trial_limit','017 / 018'),
  ('teacher_quizzes','keep_quiz_original_teacher_on_insert','keep_quiz_original_teacher','024'),
  ('teacher_quizzes','require_current_course_teacher_for_quiz_write','require_current_course_teacher_for_quiz','024'),
  ('quiz_codes','require_current_teacher_for_quiz_code_write','require_current_teacher_for_quiz_code','024')

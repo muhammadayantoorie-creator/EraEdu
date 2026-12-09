@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
 import api from '../services/api';
 import { Analytics } from '../types';
+import { getErrorMessage } from '../utils/errorMessage';
 
 export const useAnalytics = () => {
   const [stats, setStats] = useState<Analytics | null>(null);
@@ -14,7 +15,7 @@ export const useAnalytics = () => {
       setError(null);
     } catch (err: any) {
       setStats(null);
-      setError(err.response?.data?.error?.message || 'Failed to fetch stats');
+      setError(getErrorMessage(err, 'Failed to fetch dashboard stats.'));
     } finally {
       setLoading(false);
     }

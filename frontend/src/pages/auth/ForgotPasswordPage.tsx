@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import toast from 'react-hot-toast';
 import { useAuthStore } from '../../store/authStore';
+import { getErrorMessage } from '../../utils/errorMessage';
 
 interface ForgotPasswordFormValues {
   email: string;
@@ -16,8 +17,7 @@ const ForgotPasswordPage = () => {
       const message = await requestPasswordReset(email);
       toast.success(message);
     } catch (error: any) {
-      const message = error.response?.data?.message || error.response?.data?.error?.message || 'Failed to send reset email';
-      toast.error(message);
+      toast.error(getErrorMessage(error, 'Failed to send reset email. Please try again.'));
     }
   };
 

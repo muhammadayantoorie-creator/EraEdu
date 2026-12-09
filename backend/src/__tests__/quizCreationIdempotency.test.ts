@@ -88,10 +88,13 @@ it.each(['quota-race', 'lost-response'] as const)('recovers the saved record aft
   expect(quizService.notifyCourseStudents).not.toHaveBeenCalled();
 });
 
-it('the final free-trial precheck still returns a concurrent completed save', async () => {
-  const { inserts } = setup('quota-precheck');
-  await expect(quizService.createQuiz('teacher', payload, key)).resolves.toMatchObject({ accessCode: '7252' });
-  expect(inserts).toHaveLength(0);
+it('allows teachers to create more than five quizzes without any free-tier limit', async () => {
+  const { rows } = setup();
+  for (let i = 1; i <= 7; i += 1) {
+    const idempotencyKey = `80d3473f-f062-4320-811f-daf5b5e45f0${i}`;
+    await expect(quizService.createQuiz('teacher', { ...payload, title: `Quiz ${i}` }, idempotencyKey)).resolves.toMatchObject({ accessCode: '7252' });
+  }
+  expect(rows.size).toBe(7);
 });
 
 it('deliberately creating another identical exam with a new key remains allowed', async () => {

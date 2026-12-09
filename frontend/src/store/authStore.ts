@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import api, { setSessionAccountReader } from '../services/api';
 import { User } from '../types';
+import { getErrorMessage } from '../utils/errorMessage';
 
 const sessionNoticeFor = (code?: string): string => {
   if (code === 'ACCOUNT_SUSPENDED') return 'Your account has been suspended. Please contact support.';
@@ -65,7 +66,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       // cannot send the user back to the sign-in screen.
       set({ user: responseData.user || responseData, token: null, isAuthenticated: true, isLoading: false, isAuthChecking: false, error: null, sessionNotice: null, authCheckError: null });
     } catch (error: any) {
-      const message = error.response?.data?.message || error.response?.data?.error?.message || 'Login failed';
+      const message = getErrorMessage(error, 'Login failed. Please check your email and password.');
       set({ error: message, isLoading: false });
       throw error;
     }
@@ -83,11 +84,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       // Do NOT auto-login — user must go through /login (including face verification for students)
       set({ isLoading: false, error: null });
     } catch (error: any) {
-      const message = error.response?.data?.message
-        || error.response?.data?.error?.message
-        || (error.code === 'ECONNABORTED'
-          ? 'Registration timed out. Please try again.'
-          : 'Cannot connect to the EraEdu server. Start the backend and verify its Supabase configuration.');
+      const message = getErrorMessage(error, 'Registration failed. Please check your details and try again.');
       set({ error: message, isLoading: false });
       throw error;
     }
@@ -101,7 +98,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       set({ isLoading: false, error: null });
       return message;
     } catch (error: any) {
-      const message = error.response?.data?.message || error.response?.data?.error?.message || 'Failed to send reset email';
+      const message = getErrorMessage(error, 'Failed to send reset email. Please try again.');
       set({ error: message, isLoading: false });
       throw error;
     }
@@ -115,7 +112,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       set({ isLoading: false, error: null });
       return message;
     } catch (error: any) {
-      const message = error.response?.data?.message || error.response?.data?.error?.message || 'Failed to reset password';
+      const message = getErrorMessage(error, 'Failed to reset password. Please request a new reset link.');
       set({ error: message, isLoading: false });
       throw error;
     }
@@ -163,7 +160,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       const response = await api.put<any>('/auth/profile', data);
       set({ user: response.data.data, isLoading: false });
     } catch (error: any) {
-      const message = error.response?.data?.error?.message || 'Update failed';
+      const message = getErrorMessage(error, 'Failed to update profile. Please try again.');
       set({ error: message, isLoading: false });
       throw error;
     }

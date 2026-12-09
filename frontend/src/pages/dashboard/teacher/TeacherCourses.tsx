@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { DataTable } from '../../../components/shared';
 import api from '../../../services/api';
+import { downloadCourseMarks, type MarksExportFormat } from '../../../services/marksExport';
 import { useAuthStore } from '../../../store/authStore';
 import toast from 'react-hot-toast';
 import { parseCourseCapacity } from '../../../utils/courseCapacity';
 import { parseCourseCategory, MAX_COURSE_CATEGORY_LENGTH } from '../../../utils/courseCategory';
+import { getErrorMessage } from '../../../utils/errorMessage';
 import {
   PlusIcon,
   MagnifyingGlassIcon,
@@ -14,6 +16,7 @@ import {
   EyeIcon,
   UserGroupIcon,
   ClipboardDocumentIcon,
+  ArrowDownTrayIcon,
 } from '@heroicons/react/24/outline';
 
 interface TeacherCourse {
@@ -58,6 +61,25 @@ const TeacherCourses = () => {
     title: '', description: '', category: 'Other', difficulty: 'Beginner', maxStudents: '', isPublished: false,
   });
   const [savingEdit, setSavingEdit] = useState(false);
+  const [exportCourse, setExportCourse] = useState<TeacherCourse | null>(null);
+  const [exportingFormat, setExportingFormat] = useState<MarksExportFormat | null>(null);
+
+  const handleExportCourseMarks = async (course: TeacherCourse, format: MarksExportFormat) => {
+    setExportingFormat(format);
+    try {
+      const result = await downloadCourseMarks(course._id, course.title, format);
+      if (result.rowCount === 0) {
+        toast(`No completed exam submissions found for "${course.title}" yet.`);
+        return;
+      }
+      toast.success(`Exported ${course.title} marks (${format.toUpperCase()})!`);
+      setExportCourse(null);
+    } catch (error: any) {
+      toast.error(getErrorMessage(error, 'Failed to export course marks.'));
+    } finally {
+      setExportingFormat(null);
+    }
+  };
 
   useEffect(() => {
     fetchCourses();
@@ -73,7 +95,9 @@ const TeacherCourses = () => {
       setCourses(response.data.data || []);
     } catch (error: any) {
       console.error('Error fetching courses:', error);
-      setLoadError(error.response?.data?.error?.message || 'Failed to load courses. Please retry.');
+      const message = getErrorMessage(error, 'Failed to load courses. Please retry.');
+      setLoadError(message);
+      toast.error(message);
     } finally {
       setLoading(false);
     }
@@ -121,7 +145,7 @@ const TeacherCourses = () => {
       setEditingCourse(null);
       await fetchCourses();
     } catch (error: any) {
-      toast.error(error.response?.data?.error?.message || 'Failed to update course');
+      toast.error(getErrorMessage(error, 'Failed to update course.'));
     } finally {
       setSavingEdit(false);
     }
@@ -140,7 +164,7 @@ const TeacherCourses = () => {
       toast.success('Course deleted successfully');
       setCourses(courses.filter((c) => c._id !== courseToDelete._id));
     } catch (error: any) {
-      toast.error(error.response?.data?.error?.message || 'Failed to delete course');
+      toast.error(getErrorMessage(error, 'Failed to delete course.'));
     } finally {
       setDeleteModalOpen(false);
       setCourseToDelete(null);
@@ -231,14 +255,12 @@ const TeacherCourses = () => {
     },
     {
       key: 'avgScore' as keyof TeacherCourse,
-      header: 'Avg Score',
+      header: 'Avg Marks',
       render: (course: TeacherCourse) => (
-        <span className={`font-medium ${
-          (course.avgScore || 0) >= 80 ? 'text-green-600' :
-          (course.avgScore || 0) >= 60 ? 'text-yellow-600' :
-          'text-gray-400'
-        }`}>
-          {course.avgScore ? `${course.avgScore}%` : '-'}
+        <span className="font-medium text-gray-600">
+          {typeof (course as any).avgMarks === 'number' && typeof (course as any).avgMaxMarks === 'number'
+            ? `${(course as any).avgMarks} / ${(course as any).avgMaxMarks}`
+            : '—'}
         </span>
       ),
     },
@@ -264,6 +286,14 @@ const TeacherCourses = () => {
             title="View"
           >
             <EyeIcon className="h-5 w-5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setExportCourse(course)}
+            className="p-1.5 text-gray-500 hover:text-primary-700 hover:bg-primary-50 rounded-lg transition-colors"
+            title="Export Course Marks (Excel / CSV)"
+          >
+            <ArrowDownTrayIcon className="h-5 w-5" />
           </button>
           <button
             onClick={() => openEditModal(course)}
@@ -426,6 +456,50 @@ const TeacherCourses = () => {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Export Course Marks Modal */}
+      {exportCourse && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div role="dialog" aria-modal="true" aria-labelledby="course-export-title" className="bg-white rounded-2xl border border-gray-200 p-6 max-w-md w-full shadow-xl">
+            <h3 id="course-export-title" className="text-lg font-semibold text-gray-900">
+              Export Marks — {exportCourse.title}
+            </h3>
+            <p className="mt-1 text-sm text-gray-500">
+              Download student marks for <span className="font-medium text-gray-700">{exportCourse.title}</span>.
+            </p>
+            <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                disabled={exportingFormat !== null}
+                onClick={() => void handleExportCourseMarks(exportCourse, 'xlsx')}
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-primary-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-primary-800 disabled:opacity-50"
+              >
+                <ArrowDownTrayIcon className="h-4 w-4" />
+                {exportingFormat === 'xlsx' ? 'Exporting…' : 'Excel (.xlsx)'}
+              </button>
+              <button
+                type="button"
+                disabled={exportingFormat !== null}
+                onClick={() => void handleExportCourseMarks(exportCourse, 'csv')}
+                className="inline-flex items-center justify-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              >
+                <ArrowDownTrayIcon className="h-4 w-4" />
+                {exportingFormat === 'csv' ? 'Exporting…' : 'CSV (.csv)'}
+              </button>
+            </div>
+            <div className="mt-5 flex justify-end border-t border-gray-100 pt-3">
+              <button
+                type="button"
+                disabled={exportingFormat !== null}
+                onClick={() => setExportCourse(null)}
+                className="px-4 py-1.5 text-sm font-medium text-gray-600 hover:text-gray-800 disabled:opacity-50"
+              >
+                Close
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

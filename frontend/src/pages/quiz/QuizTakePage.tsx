@@ -5,6 +5,7 @@ import { useAuthStore } from '../../store/authStore';
 import { INTEGRITY_SAVED, queueIntegrityEvent } from '../../services/integrityOutbox';
 import toast from 'react-hot-toast';
 import { ClockIcon, CheckCircleIcon, ExclamationTriangleIcon, ShieldCheckIcon } from '@heroicons/react/24/outline';
+import { getErrorMessage } from '../../utils/errorMessage';
 
 // Face models are large. Load them only for quizzes where monitoring is on,
 // so normal quizzes become ready without downloading ML code.
@@ -67,8 +68,8 @@ const formatTime = (seconds: number) => {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 };
 
-const apiErrorMessage = (error: any, fallback: string) =>
-  error?.response?.data?.error?.message || error?.response?.data?.message || fallback;
+const apiErrorMessage = (error: unknown, fallback: string) =>
+  getErrorMessage(error, fallback);
 
 type ViolationType =
   | 'TAB_SWITCH'
@@ -704,7 +705,11 @@ const QuizTakePage = () => {
       }
       await api.post(`/quizzes/${attemptId}/submit-all`, { answers: [] });
       completed = true;
-      toast.success(automatic ? 'Exam submitted because time expired.' : 'Exam submitted successfully!');
+      toast.success(
+        automatic
+          ? 'Time expired — your saved answers have been submitted for teacher grading.'
+          : 'Exam submitted successfully! Your teacher will grade your answers.',
+      );
       navigateToResults();
     } catch (error: any) {
       const message = apiErrorMessage(error, 'Failed to submit exam. Please try again or contact your teacher.');
@@ -735,13 +740,22 @@ const QuizTakePage = () => {
     // authoritative and an unanswered short answer must never prevent timeout.
     await flushShortAnswer(index);
     if (index === data.quiz.questions.length - 1) {
-      toast.error('Time is up for the last question. Submitting exam...', { duration: 3000 });
+      toast.error('Time is up for the last question. Submitting exam for teacher grading...', { duration: 3000 });
       await handleSubmitQuiz(true);
       return;
     }
     toast.error('Time is up. Moving to the next question.', { duration: 2000 });
     setCurrentQuestionIndex(index + 1);
   }, [flushShortAnswer, handleSubmitQuiz, questionDeadlines]);
+
+  // Proactively flush typed short answers right before the question timer reaches 0
+  // so work typed at the last second is safely stored before the deadline closes.
+  useEffect(() => {
+    if (submittingRef.current) return;
+    if (timeLeft > 0 && timeLeft <= 2) {
+      void flushShortAnswer(currentQuestionIndexRef.current);
+    }
+  }, [flushShortAnswer, timeLeft]);
 
   useEffect(() => {
     if (!activeQuestionId || !activeDeadline || activatingQuestion) return;
@@ -769,7 +783,7 @@ const QuizTakePage = () => {
     if (shortAnswerSaveRef.current) clearTimeout(shortAnswerSaveRef.current);
     shortAnswerSaveRef.current = setTimeout(() => {
       void flushShortAnswer(questionIndex);
-    }, 500);
+    }, 300);
   };
 
   const moveToQuestion = useCallback(async (targetIndex: number) => {

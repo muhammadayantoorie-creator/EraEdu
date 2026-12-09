@@ -3,6 +3,7 @@ import api from '../services/api';
 import { QuizAttempt, Question } from '../types';
 import toast from 'react-hot-toast';
 import { useNavigate } from 'react-router-dom';
+import { getErrorMessage } from '../utils/errorMessage';
 
 export const useQuiz = () => {
   const [currentAttempt, setCurrentAttempt] = useState<QuizAttempt | null>(null);
@@ -25,8 +26,9 @@ export const useQuiz = () => {
 
       setError(null);
     } catch (err: any) {
-      const msg = err.response?.data?.error?.message || err.message || 'Failed to start exam';
+      const msg = getErrorMessage(err, 'Failed to start exam.');
       setError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
       starting.current = false;
@@ -44,7 +46,9 @@ export const useQuiz = () => {
       }
       setError(null);
     } catch (err: any) {
-      setError(err.response?.data?.error?.message || 'Failed to load exam question');
+      const msg = getErrorMessage(err, 'Failed to load exam question.');
+      setError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -76,7 +80,7 @@ export const useQuiz = () => {
 
       return result; // Return result for immediate feedback if needed
     } catch (err: any) {
-      const msg = err.response?.data?.error?.message || 'Failed to submit answer';
+      const msg = getErrorMessage(err, 'Failed to submit answer.');
       setError(msg);
       toast.error(msg);
       return null;
@@ -93,7 +97,7 @@ export const useQuiz = () => {
       setCurrentAttempt(response.data.data);
       setError(null);
     } catch (err: any) {
-      setError(err.response?.data?.error?.message || 'Failed to fetch results');
+      setError(getErrorMessage(err, 'Failed to fetch results.'));
     } finally {
       setLoading(false);
     }

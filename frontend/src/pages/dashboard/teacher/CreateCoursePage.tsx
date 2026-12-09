@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeftIcon } from '@heroicons/react/24/outline';
 import api from '../../../services/api';
+import { getErrorMessage } from '../../../utils/errorMessage';
 import toast from 'react-hot-toast';
 import { useAuthStore } from '../../../store/authStore';
 import { parseCourseCapacity } from '../../../utils/courseCapacity';
@@ -50,7 +51,7 @@ const CreateCoursePage = () => {
       const { data } = await api.get('/admin/course-options');
       setAssignmentOptions(data.data);
     } catch (error: any) {
-      setOptionsError(error.response?.data?.error?.message || 'Could not load eligible teachers and institutions.');
+      setOptionsError(getErrorMessage(error, 'Could not load eligible teachers and institutions.'));
     }
   };
 
@@ -91,12 +92,7 @@ const CreateCoursePage = () => {
       navigate(coursesPath);
     } catch (error: any) {
       console.error('Create course error:', error);
-      const errorData = error.response?.data;
-      const status = error.response?.status;
-      const message = errorData?.message || errorData?.error?.message || errorData?.error || 'Failed to create course';
-      
-      console.error('Course creation failed:', { status, errorData });
-      toast.error(message);
+      toast.error(getErrorMessage(error, 'Failed to create course. Please try again.'));
     } finally {
       setLoading(false);
     }

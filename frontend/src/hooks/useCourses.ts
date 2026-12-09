@@ -2,6 +2,7 @@ import { useState, useCallback, useRef } from 'react';
 import api from '../services/api';
 import { Course, Topic } from '../types';
 import toast from 'react-hot-toast';
+import { getErrorMessage } from '../utils/errorMessage';
 
 export const useCourses = () => {
   const [courses, setCourses] = useState<Course[]>([]);
@@ -30,7 +31,7 @@ export const useCourses = () => {
       setPagination(response.data.pagination);
       setError(null);
     } catch (err: any) {
-      setError(err.response?.data?.error?.message || 'Failed to fetch courses');
+      setError(getErrorMessage(err, 'Failed to fetch courses.'));
     } finally {
       setLoading(false);
     }
@@ -70,7 +71,7 @@ export const useCourses = () => {
         setCurrentCourse(null);
         setTopics([]);
       }
-      setError(err.response?.data?.message || err.response?.data?.error?.message || err.message || 'Failed to fetch course details');
+      setError(getErrorMessage(err, 'Failed to fetch course details.'));
     } finally {
       if (request === courseRequest.current) setLoading(false);
     }
@@ -92,7 +93,7 @@ export const useCourses = () => {
         await fetchCourseById(courseId, true);
       }
     } catch (err: any) {
-      const message = err.response?.data?.message || err.response?.data?.error?.message || err.message || 'Failed to enroll';
+      const message = getErrorMessage(err, 'Failed to enroll in this course.');
       toast.error(message);
       if (activeCourseId.current === courseId) setError(message);
     } finally {
@@ -118,7 +119,7 @@ export const useCourses = () => {
     } catch (err: any) {
       if (request !== enrolledRequest.current) return;
       if (!preserveCurrent) setCourses([]);
-      setError(err.response?.data?.message || err.response?.data?.error?.message || err.message || 'Failed to fetch enrolled courses');
+      setError(getErrorMessage(err, 'Failed to fetch enrolled courses.'));
     } finally {
       if (request === enrolledRequest.current) setLoading(false);
     }

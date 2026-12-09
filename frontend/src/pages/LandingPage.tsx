@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { Brand } from "../components/shared";
 import api from "../services/api";
 import toast from "react-hot-toast";
+import { getErrorMessage } from "../utils/errorMessage";
 import { useReveal } from "../hooks/useReveal";
 import {
   AssessmentJourney,
@@ -777,14 +778,14 @@ const Footer = () => (
 const Pricing = () => {
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const plans = [
-    { name: 'Explore', price: 'Free', description: 'A confident way to see how EraEdu fits your assessment workflow.', features: ['5 free assessment trials', 'AI integrity monitoring', 'Core exam analytics', 'No credit card required'], cta: 'Start 5 free trials', to: '/register' },
-    { name: 'Institution', price: 'PKR 4,999', suffix: '/ month', description: 'One monthly licence for your whole institution, not per teacher.', features: ['Institution workspace', 'Unlimited assessments', 'Detailed integrity reports', 'Priority support'], cta: 'Pay with Safepay', to: '/profile', featured: true },
+    { name: 'Educator', price: 'Free', description: 'Everything an educator needs to create, schedule, and review unlimited exams.', features: ['Unlimited assessments & quizzes', 'AI integrity monitoring', 'Per-course marks exports', 'No credit card required'], cta: 'Get started free', to: '/register' },
+    { name: 'Institution', price: 'PKR 4,999', suffix: '/ month', description: 'One monthly licence for your whole institution workspace and shared governance.', features: ['Institution workspace', 'Unlimited assessments', 'Detailed integrity reports', 'Priority support'], cta: 'Pay with Safepay', to: '/profile', featured: true },
     { name: 'Enterprise', price: 'Custom', description: 'A tailored rollout for large departments and academic networks.', features: ['Everything in Institution', 'Flexible permissions', 'Institutional analytics', 'Dedicated onboarding'], cta: 'Talk to sales', to: '/contact' },
   ];
   const startCheckout = async () => {
     setCheckoutLoading(true);
     try { const response = await api.post('/safepay/checkout'); window.location.assign(response.data.data.url); }
-    catch (error: any) { toast.error(error.response?.data?.error?.message || 'Please sign in with a teacher account to continue.'); setCheckoutLoading(false); }
+    catch (error: any) { toast.error(getErrorMessage(error, 'Please sign in with a teacher account to continue.')); setCheckoutLoading(false); }
   };
 
   return (
@@ -793,8 +794,8 @@ const Pricing = () => {
       <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="reveal mx-auto max-w-3xl text-center">
           <span className="eyebrow eyebrow-light">Simple pricing</span>
-          <h2 className="mt-4 font-display text-4xl tracking-tightest text-ink-900 text-balance md:text-6xl">Start with five free trials. Scale when you are ready.</h2>
-          <p className="mx-auto mt-5 max-w-2xl text-lg text-ink-500 text-pretty">Validate every feature with five complimentary assessment trials, then choose the plan that matches your classroom.</p>
+          <h2 className="mt-4 font-display text-4xl tracking-tightest text-ink-900 text-balance md:text-6xl">Unlimited assessments from day one.</h2>
+          <p className="mx-auto mt-5 max-w-2xl text-lg text-ink-500 text-pretty">Create as many quizzes and exams as your classes require, then add institutional workspace tools when you scale.</p>
         </div>
 
         <div className="mx-auto mt-16 grid max-w-6xl gap-5 lg:grid-cols-3 lg:items-stretch">
@@ -822,7 +823,7 @@ const Pricing = () => {
 const FAQ = () => {
   const [openQuestion, setOpenQuestion] = useState<number | null>(null);
   const questions = [
-    ['What do the five free trials include?', 'Your institution can create up to five assessments on the free plan. The Institution plan unlocks unlimited assessment creation for its teachers.'],
+    ['Is there a limit on how many quizzes a teacher can create?', 'No. Teachers can create unlimited quizzes and exams for their courses without hitting any free-tier trial cap.'],
     ['Is student camera footage stored?', 'EraEdu is designed for on-device face-presence checks. The product records configured integrity events for review, not a video recording of students.'],
     ['Can teachers control monitoring rules?', 'Yes. Teachers configure exam timing, availability, course access, violation limits, and supported integrity settings while creating an exam.'],
     ['Who should choose the Institution plan?', 'Choose it when your institution needs a shared workspace, multiple teachers, unlimited assessments, and detailed integrity reporting.'],

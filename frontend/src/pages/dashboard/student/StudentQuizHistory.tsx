@@ -4,7 +4,6 @@ import { DataTable } from '../../../components/shared';
 import api from '../../../services/api';
 import {
   CheckCircleIcon,
-  XCircleIcon,
   ClockIcon,
   AcademicCapIcon,
 } from '@heroicons/react/24/outline';
@@ -13,6 +12,9 @@ interface QuizHistoryItem {
   _id: string;
   quizId: string;
   score: number | null;
+  obtainedMarks?: number | null;
+  maxScore?: number;
+  questionCount?: number;
   totalQuestions: number;
   correctAnswers: number | null;
   timeTaken: number;
@@ -21,16 +23,19 @@ interface QuizHistoryItem {
   quizTitle?: string;
   topicTitle?: string;
   courseTitle?: string;
+  teacherMarks?: number | null;
   teacherGrade?: number | null;
   teacherFeedback?: string;
   reviewStatus?: 'pending' | 'reviewed';
+  autoSubmitted?: boolean;
+  submissionReason?: string | null;
 }
 
 const StudentQuizHistory = () => {
   const [attempts, setAttempts] = useState<QuizHistoryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
-  const [filter, setFilter] = useState<'all' | 'passed' | 'failed'>('all');
+  const [filter, setFilter] = useState<'all' | 'graded' | 'pending'>('all');
 
   useEffect(() => {
     fetchQuizHistory();
@@ -51,24 +56,25 @@ const StudentQuizHistory = () => {
     }
   };
 
-  const visibleGrade = (attempt: QuizHistoryItem): number | null => {
+  const obtainedMarksFor = (attempt: QuizHistoryItem): number | null => {
     if (attempt.reviewStatus !== 'reviewed') return null;
-    if (typeof attempt.teacherGrade === 'number') return attempt.teacherGrade;
-    return typeof attempt.score === 'number' ? attempt.score : null;
+    if (typeof attempt.obtainedMarks === 'number' && Number.isFinite(attempt.obtainedMarks)) return attempt.obtainedMarks;
+    if (typeof attempt.teacherMarks === 'number' && Number.isFinite(attempt.teacherMarks)) return attempt.teacherMarks;
+    if (typeof attempt.correctAnswers === 'number' && Number.isFinite(attempt.correctAnswers)) return attempt.correctAnswers;
+    return null;
   };
+
+  const maxMarksFor = (attempt: QuizHistoryItem): number =>
+    typeof attempt.maxScore === 'number' && Number.isFinite(attempt.maxScore)
+      ? attempt.maxScore
+      : Number(attempt.totalQuestions || 0);
 
   const filteredAttempts = attempts.filter((attempt) => {
-    const finalGrade = visibleGrade(attempt);
-    if (filter === 'passed') return finalGrade !== null && finalGrade >= 70;
-    if (filter === 'failed') return finalGrade !== null && finalGrade < 70;
+    const isGraded = attempt.reviewStatus === 'reviewed' && obtainedMarksFor(attempt) !== null;
+    if (filter === 'graded') return isGraded;
+    if (filter === 'pending') return !isGraded;
     return true;
   });
-
-  const getScoreColor = (score: number) => {
-    if (score >= 80) return 'text-green-600 bg-green-100';
-    if (score >= 60) return 'text-yellow-600 bg-yellow-100';
-    return 'text-red-600 bg-red-100';
-  };
 
   const formatDate = (dateString: string) => {
     return new Date(dateString).toLocaleDateString('en-US', {
@@ -80,12 +86,6 @@ const StudentQuizHistory = () => {
     });
   };
 
-  const formatDuration = (seconds: number) => {
-    const minutes = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    return `${minutes}m ${secs}s`;
-  };
-
   const columns = [
     {
       key: 'quizTitle' as keyof QuizHistoryItem,
@@ -93,76 +93,74 @@ const StudentQuizHistory = () => {
       render: (attempt: QuizHistoryItem) => (
         <div>
           <p className="font-medium text-gray-900">{attempt.quizTitle || 'Untitled Exam'}</p>
-          <p className="text-sm text-gray-500">{attempt.topicTitle}</p>
+          {attempt.topicTitle && <p className="text-sm text-gray-500">{attempt.topicTitle}</p>}
         </div>
       ),
     },
     {
       key: 'courseTitle' as keyof QuizHistoryItem,
       header: 'Course',
-    },
-    {
-      key: 'score' as keyof QuizHistoryItem,
-      header: 'Auto Score',
       render: (attempt: QuizHistoryItem) => (
-        <div className="flex items-center gap-2">
-          {attempt.reviewStatus === 'reviewed' && attempt.score !== null ? (
-            <span
-              className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-sm font-medium ${getScoreColor(
-                attempt.score
-              )}`}
-            >
-              {attempt.score}%
-            </span>
-          ) : (
-            <span className="text-sm text-gray-400">Hidden until review</span>
-          )}
-        </div>
+        <span className="text-gray-700">{attempt.courseTitle || 'General'}</span>
       ),
     },
     {
-      key: 'teacherGrade' as keyof QuizHistoryItem,
-      header: 'Teacher Grade',
-      render: (attempt: QuizHistoryItem) => (
-        <div className="flex items-center gap-2">
-          {attempt.reviewStatus === 'reviewed' && typeof attempt.teacherGrade === 'number' ? (
-            <>
-              <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-sm font-medium ${getScoreColor(attempt.teacherGrade)}`}>
-                {attempt.teacherGrade}%
-              </span>
-              {attempt.teacherGrade >= 70 ? (
-                <CheckCircleIcon className="h-5 w-5 text-green-500" />
-              ) : (
-                <XCircleIcon className="h-5 w-5 text-red-500" />
-              )}
-            </>
-          ) : (
-            <span className="text-sm text-gray-400">{attempt.reviewStatus === 'reviewed' ? 'Not teacher graded' : 'Pending'}</span>
-          )}
-        </div>
-      ),
+      key: 'questionCount' as keyof QuizHistoryItem,
+      header: 'Questions',
+      render: (attempt: QuizHistoryItem) => {
+        const count = attempt.questionCount ?? 0;
+        return (
+          <span className="text-gray-600">
+            {count > 0 ? `${count} ${count === 1 ? 'question' : 'questions'}` : '—'}
+          </span>
+        );
+      },
     },
     {
-      key: 'correctAnswers' as keyof QuizHistoryItem,
-      header: 'Points',
+      key: 'obtainedMarks' as keyof QuizHistoryItem,
+      header: 'Marks',
+      render: (attempt: QuizHistoryItem) => {
+        const obtained = obtainedMarksFor(attempt);
+        const max = maxMarksFor(attempt);
+        return obtained !== null ? (
+          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-sm font-semibold bg-green-100 text-green-800">
+            {obtained} / {max}
+          </span>
+        ) : (
+          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800">
+            Pending / {max}
+          </span>
+        );
+      },
+    },
+    {
+      key: 'reviewStatus' as keyof QuizHistoryItem,
+      header: 'Status',
       render: (attempt: QuizHistoryItem) => (
-        <span className="text-gray-600">
-          {attempt.reviewStatus === 'reviewed' && attempt.correctAnswers !== null
-            ? `${attempt.correctAnswers}/${attempt.totalQuestions}`
-            : 'Pending review'}
-        </span>
+        attempt.reviewStatus === 'reviewed' ? (
+          <span className="inline-flex items-center gap-1 text-sm font-medium text-green-700">
+            <CheckCircleIcon className="h-4 w-4" />
+            Graded
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1 text-sm font-medium text-amber-700">
+            <ClockIcon className="h-4 w-4" />
+            Pending Review
+          </span>
+        )
       ),
     },
     {
       key: 'attemptedAt' as keyof QuizHistoryItem,
-      header: 'Completed',
+      header: 'Submitted',
       render: (attempt: QuizHistoryItem) => (
         <div className="text-sm">
           <p className="text-gray-900">{formatDate(attempt.attemptedAt)}</p>
-          <p className="text-gray-500 flex items-center gap-1">
-            <ClockIcon className="h-3 w-3" />
-            {formatDuration(attempt.timeTaken)}
-          </p>
+          {attempt.autoSubmitted && (
+            <p className="text-xs text-amber-700">
+              {attempt.submissionReason === 'time_expired' ? 'Auto-submitted (time expired)' : 'Auto-submitted'}
+            </p>
+          )}
         </div>
       ),
     },
@@ -175,21 +173,19 @@ const StudentQuizHistory = () => {
             to={`/quiz/teacher-results/${attempt._id}`}
             className="text-primary-700 hover:text-primary-900 text-sm font-medium"
           >
-            View Details
+            {attempt.reviewStatus === 'reviewed' ? 'View Marks' : 'View Status'}
           </Link>
         </div>
       ),
     },
   ];
 
-  // Calculate stats
+  // Calculate mark-based stats (no percentages)
   const totalAttempts = attempts.length;
-  const reviewedAttempts = attempts.filter((a) => visibleGrade(a) !== null);
-  const passedAttempts = reviewedAttempts.filter((a) => visibleGrade(a)! >= 70).length;
-  const failedAttempts = reviewedAttempts.length - passedAttempts;
-  const avgScore = reviewedAttempts.length > 0
-    ? Math.round(reviewedAttempts.reduce((sum, a) => sum + visibleGrade(a)!, 0) / reviewedAttempts.length)
-    : null;
+  const gradedAttempts = attempts.filter((a) => obtainedMarksFor(a) !== null);
+  const pendingAttempts = totalAttempts - gradedAttempts.length;
+  const totalObtained = Math.round(gradedAttempts.reduce((sum, a) => sum + (obtainedMarksFor(a) || 0), 0) * 100) / 100;
+  const totalPossible = Math.round(gradedAttempts.reduce((sum, a) => sum + maxMarksFor(a), 0) * 100) / 100;
 
   if (loading) return <div role="status" className="p-8 text-center text-gray-600">Loading exam history...</div>;
   if (error) return (
@@ -204,7 +200,7 @@ const StudentQuizHistory = () => {
       {/* Header */}
       <header>
         <h1 className="text-2xl font-bold text-gray-900">Exam History</h1>
-        <p className="text-sm text-gray-500 mt-1">Review your past exam attempts and track your progress.</p>
+        <p className="text-sm text-gray-500 mt-1">View your submitted exams, total marks, and per-question marks assigned by your teacher.</p>
       </header>
 
       {/* Stats Cards */}
@@ -226,9 +222,12 @@ const StudentQuizHistory = () => {
               <CheckCircleIcon className="h-6 w-6 text-green-600" />
             </div>
             <div>
-              <p className="text-sm text-gray-500">Passed</p>
+              <p className="text-sm text-gray-500">Graded Exams</p>
               <p className="text-2xl font-bold text-gray-900">
-                {passedAttempts} <span className="text-sm font-normal text-gray-500">({reviewedAttempts.length > 0 ? Math.round((passedAttempts / reviewedAttempts.length) * 100) : 0}% of graded)</span>
+                {gradedAttempts.length}{' '}
+                <span className="text-sm font-normal text-gray-500">
+                  ({pendingAttempts} pending)
+                </span>
               </p>
             </div>
           </div>
@@ -239,8 +238,10 @@ const StudentQuizHistory = () => {
               <ClockIcon className="h-6 w-6 text-primary-700" />
             </div>
             <div>
-              <p className="text-sm text-gray-500">Average Score</p>
-              <p className="text-2xl font-bold text-gray-900">{avgScore === null ? '—' : `${avgScore}%`}</p>
+              <p className="text-sm text-gray-500">Total Marks Earned</p>
+              <p className="text-2xl font-bold text-gray-900">
+                {gradedAttempts.length > 0 ? `${totalObtained} / ${totalPossible}` : 'Pending'}
+              </p>
             </div>
           </div>
         </div>
@@ -250,7 +251,7 @@ const StudentQuizHistory = () => {
       <div className="bg-white rounded-xl shadow-sm border border-gray-200">
         <div className="border-b border-gray-200">
           <nav className="flex -mb-px">
-            {(['all', 'passed', 'failed'] as const).map((tab) => (
+            {(['all', 'graded', 'pending'] as const).map((tab) => (
               <button
                 key={tab}
                 onClick={() => setFilter(tab)}
@@ -264,9 +265,9 @@ const StudentQuizHistory = () => {
                 <span className="ml-2 text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full">
                   {tab === 'all'
                     ? totalAttempts
-                    : tab === 'passed'
-                    ? passedAttempts
-                    : failedAttempts}
+                    : tab === 'graded'
+                    ? gradedAttempts.length
+                    : pendingAttempts}
                 </span>
               </button>
             ))}

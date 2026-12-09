@@ -172,14 +172,23 @@ export const getTeacherQuizDetails = asyncHandler(async (req: Request, res: Resp
 
 export const gradeSubmission = asyncHandler(async (req: Request, res: Response) => {
   const { submissionId } = req.params;
-  const { grade, feedback } = req.body;
+  const { grade, marks, obtainedMarks, feedback = '', questionGrades } = req.body;
   const teacherId = req.user!._id.toString();
 
-  await quizService.gradeSubmission(submissionId, teacherId, grade, feedback);
+  const resolvedMarks = marks !== undefined ? marks : obtainedMarks;
+  const result = await quizService.gradeSubmission(
+    submissionId,
+    teacherId,
+    grade,
+    feedback,
+    questionGrades,
+    resolvedMarks,
+  );
 
   res.status(200).json({
     success: true,
-    message: 'Grade saved successfully',
+    message: 'Marks saved successfully',
+    data: result,
   });
 });
 
@@ -207,7 +216,8 @@ export const getQuizForTopic = asyncHandler(async (req: Request, res: Response) 
   const topicId = req.params.topicId || req.body?.topicId;
   const difficulty = req.body?.difficulty || req.query.difficulty;
   if (typeof topicId !== 'string' || !topicId) {
-    res.status(400).json({ success: false, message: 'Topic ID is required' });
+    const message = 'Topic ID is required.';
+    res.status(400).json({ success: false, message, error: { message } });
     return;
   }
   

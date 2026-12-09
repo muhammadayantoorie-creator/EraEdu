@@ -5,7 +5,13 @@ import { Link } from 'react-router-dom';
 import { useAuthStore } from '../../../store/authStore';
 import { StatCard } from '../../../components/shared';
 import api from '../../../services/api';
+import {
+  downloadCourseMarks,
+  downloadQuizMarks,
+  type MarksExportFormat,
+} from '../../../services/marksExport';
 import toast from 'react-hot-toast';
+import { getErrorMessage } from '../../../utils/errorMessage';
 import {
   BarChart,
   Bar,
@@ -27,6 +33,9 @@ interface TeacherStats {
   totalTopics: number;
   avgStudentScore: number | null;
   passRate: number | null;
+  avgMarks?: number | null;
+  avgMaxMarks?: number | null;
+  reviewedAttempts?: number;
   pendingReviews: number;
   activeEnrollments: number;
 }
@@ -34,6 +43,9 @@ interface TeacherStats {
 interface CoursePerformance {
   courseName: string;
   avgScore: number | null;
+  avgMarks?: number | null;
+  avgMaxMarks?: number | null;
+  completedAttempts?: number;
   completionRate: number;
   enrollments: number;
 }
@@ -44,6 +56,18 @@ interface TeacherActivity {
   text: string;
   occurredAt: string;
   href: string;
+}
+
+interface ExportCourseOption {
+  _id: string;
+  title: string;
+}
+
+interface ExportQuizOption {
+  _id: string;
+  title: string;
+  courseTitle?: string;
+  accessCode?: string;
 }
 
 const Stroke = ({ d, size = 18 }: { d: string; size?: number }) => (
@@ -72,107 +96,73 @@ const TeacherOverview = () => {
   const [activityLoading, setActivityLoading] = useState(true);
   const [activityError, setActivityError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
-  const [checkoutLoading, setCheckoutLoading] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [exportScope, setExportScope] = useState<'quiz' | 'course'>('quiz');
+  const [exportFormat, setExportFormat] = useState<MarksExportFormat>('xlsx');
+  const [exportOptionsLoading, setExportOptionsLoading] = useState(false);
+  const [exportQuizzes, setExportQuizzes] = useState<ExportQuizOption[]>([]);
+  const [exportCourses, setExportCourses] = useState<ExportCourseOption[]>([]);
+  const [selectedExportQuizId, setSelectedExportQuizId] = useState('');
+  const [selectedExportCourseId, setSelectedExportCourseId] = useState('');
 
-  const handleUpgrade = useCallback(async () => {
-    setCheckoutLoading(true);
+  const openExportModal = useCallback(async () => {
+    setExportModalOpen(true);
+    setExportOptionsLoading(true);
     try {
-      const response = await api.post('/safepay/checkout');
-      window.location.assign(response.data.data.url);
-    } catch (error: any) {
-      toast.error(error.response?.data?.error?.message || 'Unable to open Safepay checkout. Please try again.');
-      setCheckoutLoading(false);
+      const [quizzesRes, coursesRes] = await Promise.all([
+        api.get('/quizzes/teacher/my-quizzes'),
+        api.get('/courses/teacher/my-courses'),
+      ]);
+      const quizzes: ExportQuizOption[] = Array.isArray(quizzesRes.data?.data) ? quizzesRes.data.data : [];
+      const courses: ExportCourseOption[] = Array.isArray(coursesRes.data?.data) ? coursesRes.data.data : [];
+      setExportQuizzes(quizzes);
+      setExportCourses(courses);
+      setSelectedExportQuizId((prev) => (prev && quizzes.some((q) => q._id === prev) ? prev : (quizzes[0]?._id || '')));
+      setSelectedExportCourseId((prev) => (prev && courses.some((c) => c._id === prev) ? prev : (courses[0]?._id || '')));
+    } catch (error) {
+      toast.error(getErrorMessage(error, 'Could not load your quizzes and courses for export. Please retry.'));
+    } finally {
+      setExportOptionsLoading(false);
     }
   }, []);
 
   const handleExportMarks = useCallback(async () => {
     setExporting(true);
     try {
-      const response = await api.get('/analytics/teacher/export-marks', { responseType: 'blob' });
-      const blob = new Blob([response.data], { type: 'text/csv;charset=utf-8' });
-      const text = await blob.text();
-      const lines = text.trim().split('\n');
-      if (lines.length <= 1) {
-        toast('No completed student exams to export yet.');
-        return;
-      }
-      // The UTF-8 marker keeps names readable when the file is opened in Excel.
-      const url = window.URL.createObjectURL(new Blob([`\uFEFF${text}`], { type: 'text/csv;charset=utf-8' }));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `student_marks_${new Date().toISOString().split('T')[0]}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      // Some browsers cancel a download if its URL is revoked immediately.
-      window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
-      toast.success('Marks exported successfully!');
-    } catch (error: any) {
-      console.error('Export failed:', error);
-
-      // Keep exporting available if a deployment still serves an older
-      // analytics route. The submissions endpoint contains the same completed
-      // marks and is already used by the teacher submissions screen.
-      try {
-        const fallbackResponse = await api.get('/quizzes/teacher/submissions');
-        const submissions = fallbackResponse.data?.data || [];
-
-        if (submissions.length === 0) {
-          toast('No completed student exams to export yet.');
+      if (exportScope === 'quiz') {
+        const selectedQuiz = exportQuizzes.find((q) => q._id === selectedExportQuizId);
+        if (!selectedQuiz) {
+          toast.error('Please select a quiz to export.');
           return;
         }
-
-        const escapeField = (value: unknown) => {
-          const field = String(value ?? '');
-          return /[",\n]/.test(field) ? `"${field.replace(/"/g, '""')}"` : field;
-        };
-        const rows = submissions.map((submission: any) => [
-          escapeField(submission.studentName),
-          escapeField(submission.studentEmail),
-          escapeField(submission.quizTitle),
-          escapeField(submission.score),
-          escapeField(submission.maxScore),
-          escapeField(submission.percentage),
-          escapeField(submission.completedAt ? new Date(submission.completedAt).toISOString().split('T')[0] : 'N/A'),
-        ].join(','));
-        const fallbackCsv = [[
-          'Student Name', 'Student Email', 'Exam Name', 'Marks Obtained',
-          'Total Marks', 'Percentage (%)', 'Submitted Date',
-        ].join(','), ...rows].join('\n');
-        const fallbackUrl = window.URL.createObjectURL(new Blob([`\uFEFF${fallbackCsv}`], { type: 'text/csv;charset=utf-8' }));
-        const fallbackLink = document.createElement('a');
-        fallbackLink.href = fallbackUrl;
-        fallbackLink.setAttribute('download', `student_marks_${new Date().toISOString().split('T')[0]}.csv`);
-        document.body.appendChild(fallbackLink);
-        fallbackLink.click();
-        fallbackLink.remove();
-        window.setTimeout(() => window.URL.revokeObjectURL(fallbackUrl), 1000);
-        toast.success('Marks exported successfully!');
-        return;
-      } catch (fallbackError) {
-        console.error('Submission export fallback failed:', fallbackError);
-      }
-
-      let message = 'Failed to export marks. Please try again.';
-      const errorBlob = error.response?.data;
-
-      // Axios returns error responses as Blobs when responseType is "blob".
-      if (errorBlob instanceof Blob) {
-        try {
-          const payload = JSON.parse(await errorBlob.text());
-          message = payload?.message || payload?.error?.message || message;
-        } catch {
-          // Keep the safe fallback message when the response is not JSON.
+        const result = await downloadQuizMarks(selectedQuiz._id, selectedQuiz.title, exportFormat);
+        if (result.rowCount === 0) {
+          toast(`No completed student submissions found for "${selectedQuiz.title}" yet.`);
+          return;
         }
-      } else {
-        message = error.response?.data?.message || error.response?.data?.error?.message || message;
+        toast.success(`Downloaded "${selectedQuiz.title}" marks (${exportFormat.toUpperCase()})!`);
+        setExportModalOpen(false);
+        return;
       }
 
-      toast.error(message);
+      const selectedCourse = exportCourses.find((c) => c._id === selectedExportCourseId);
+      if (!selectedCourse) {
+        toast.error('Please select a course to export.');
+        return;
+      }
+      const result = await downloadCourseMarks(selectedCourse._id, selectedCourse.title, exportFormat);
+      if (result.rowCount === 0) {
+        toast(`No completed student submissions found for "${selectedCourse.title}" yet.`);
+        return;
+      }
+      toast.success(`Downloaded "${selectedCourse.title}" marks (${exportFormat.toUpperCase()})!`);
+      setExportModalOpen(false);
+    } catch (error: any) {
+      toast.error(getErrorMessage(error, 'Failed to export marks. Please try again.'));
     } finally {
       setExporting(false);
     }
-  }, []);
+  }, [exportScope, exportFormat, exportQuizzes, exportCourses, selectedExportQuizId, selectedExportCourseId]);
 
   const difficultyDistribution = [
     { name: 'Beginner', value: 35, color: '#10B981' },
@@ -188,7 +178,7 @@ const TeacherOverview = () => {
       setActivity(data.data);
     } catch (error: any) {
       setActivity([]);
-      setActivityError(error.response?.data?.error?.message || error.message || 'Could not load recent activity.');
+      setActivityError(getErrorMessage(error, 'Could not load recent activity.'));
     } finally {
       setActivityLoading(false);
     }
@@ -209,7 +199,7 @@ const TeacherOverview = () => {
     } catch (error: any) {
       setStats(null);
       setCoursePerformance([]);
-      setStatsError(error.response?.data?.error?.message || error.message || 'Could not load teacher analytics.');
+      setStatsError(getErrorMessage(error, 'Could not load teacher analytics.'));
     } finally {
       setLoading(false);
     }
@@ -241,29 +231,7 @@ const TeacherOverview = () => {
 <WorkspaceHero role="teacher" greeting="Welcome," name={user?.name} description="Create assessments, manage your courses, and give students useful feedback." >
             <div className="flex flex-wrap items-center gap-2.5">
               <button
-                onClick={handleUpgrade}
-                disabled={checkoutLoading}
-                className="
-                  group inline-flex items-center gap-2 rounded-full
-                  bg-gradient-to-r from-primary-400 to-primary-500 pl-5 pr-1.5 py-1.5
-                  text-[13px] font-semibold text-ink-950
-                  transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)]
-                  hover:from-primary-300 hover:to-accent-300 active:scale-[0.98] disabled:opacity-60
-                  shadow-[0_8px_30px_-10px_rgba(16,185,129,0.8)]
-                "
-              >
-                <span>{checkoutLoading ? 'Opening Safepay…' : 'Institution plan · PKR 4,999/month'}</span>
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary-950/10 ring-1 ring-primary-950/10 transition-all duration-500 group-hover:translate-x-0.5 group-hover:-translate-y-[1px]">
-                  {checkoutLoading ? (
-                    <span className="h-3.5 w-3.5 animate-spin rounded-full border border-ink-900/40 border-t-ink-900" />
-                  ) : (
-                    <Stroke d="M5 12h14 M13 6l6 6-6 6" size={13} />
-                  )}
-                </span>
-              </button>
-
-              <button
-                onClick={handleExportMarks}
+                onClick={() => void openExportModal()}
                 disabled={exporting}
                 className="
                   group inline-flex items-center gap-2 rounded-full
@@ -355,20 +323,18 @@ const TeacherOverview = () => {
         />
         <StatCard
           icon={<Stroke d="M3 21h18 M6 17V9 M11 17V5 M16 17v-7 M21 17v-3" />}
-          label="Avg. Student Score"
-          value={stats.avgStudentScore == null ? 'Pending' : `${stats.avgStudentScore}%`}
+          label="Avg. Student Marks"
+          value={stats.avgMarks != null && stats.avgMaxMarks != null ? `${stats.avgMarks} / ${stats.avgMaxMarks}` : 'Pending'}
           color="orange"
-          trend={stats.avgStudentScore == null ? undefined : stats.avgStudentScore >= 70 ? 'up' : 'down'}
         />
         <StatCard
           icon={<Stroke d="m9 12 2 2 4-4 M3 12a9 9 0 1 1 18 0 9 9 0 0 1-18 0z" />}
-          label="Pass Rate"
-          value={stats.passRate == null ? 'Pending' : `${stats.passRate}%`}
+          label="Pending Grading"
+          value={stats.pendingReviews || 0}
           color="green"
-          trend={stats.passRate == null ? undefined : stats.passRate >= 60 ? 'up' : 'down'}
         />
       </section>
-      <p className="text-xs text-ink-500">Total Students counts each learner once across your assigned courses. Scores use completed multiple-choice exams and final teacher grades; 60% or higher passes. {stats.pendingReviews > 0 && `${stats.pendingReviews} submission(s) await a final grade.`}</p>
+      <p className="text-xs text-ink-500">Total Students counts each learner once across your assigned courses. Marks reflect manually graded teacher exams only. {stats.pendingReviews > 0 && `${stats.pendingReviews} submission(s) await grading.`}</p>
 
       {/* Charts — Asymmetrical */}
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-3">
@@ -386,10 +352,10 @@ const TeacherOverview = () => {
               </div>
               <span className="hidden sm:inline-flex items-center gap-3 text-[11px] text-ink-500">
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-primary-500" /> Avg Score
+                  <span className="h-2 w-2 rounded-full bg-primary-500" /> Avg Marks
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-accent-500" /> Completion
+                  <span className="h-2 w-2 rounded-full bg-accent-500" /> Submissions
                 </span>
               </span>
             </div>
@@ -397,7 +363,7 @@ const TeacherOverview = () => {
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={coursePerformance} layout="vertical">
                   <CartesianGrid strokeDasharray="3 3" stroke="#EFF1F3" />
-                  <XAxis type="number" domain={[0, 100]} stroke="#7E8896" fontSize={11} />
+                  <XAxis type="number" stroke="#7E8896" fontSize={11} />
                   <YAxis
                     type="category"
                     dataKey="courseName"
@@ -407,6 +373,13 @@ const TeacherOverview = () => {
                     tick={{ fill: '#3A434F' }}
                   />
                   <Tooltip
+                    formatter={(value: any, name: any, payload: any) => {
+                      if (name === 'Avg Marks') {
+                        const max = payload?.payload?.avgMaxMarks;
+                        return [max ? `${value} / ${max} marks` : `${value} marks`, 'Avg Marks'];
+                      }
+                      return [`${value} submissions`, 'Submissions'];
+                    }}
                     contentStyle={{
                       backgroundColor: '#fff',
                       border: '1px solid rgba(15,23,42,0.06)',
@@ -415,8 +388,8 @@ const TeacherOverview = () => {
                       fontSize: 12,
                     }}
                   />
-                  <Bar dataKey="avgScore" fill="#10B981" name="Avg Score %" radius={[0, 8, 8, 0]} />
-                  <Bar dataKey="completionRate" fill="#06B6D4" name="Completion %" radius={[0, 8, 8, 0]} />
+                  <Bar dataKey="avgMarks" fill="#10B981" name="Avg Marks" radius={[0, 8, 8, 0]} />
+                  <Bar dataKey="completedAttempts" fill="#06B6D4" name="Submissions" radius={[0, 8, 8, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -568,6 +541,154 @@ const TeacherOverview = () => {
           </div>
         </div>
       </section>
+
+      {exportModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div role="dialog" aria-modal="true" aria-labelledby="export-marks-title" className="w-full max-w-md rounded-2xl border border-ink-200 bg-white p-6 shadow-xl">
+            <h3 id="export-marks-title" className="font-display text-lg font-semibold text-ink-900">
+              Export Student Marks
+            </h3>
+            <p className="mt-1 text-sm text-ink-500">
+              Download an Excel (.xlsx) or CSV mark sheet for a specific quiz or an entire course.
+            </p>
+
+            <div className="mt-5 space-y-4">
+              <div>
+                <span className="block text-sm font-medium text-ink-700 mb-2">Export By</span>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setExportScope('quiz')}
+                    className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
+                      exportScope === 'quiz'
+                        ? 'border-primary-600 bg-primary-50 text-primary-700'
+                        : 'border-ink-200 bg-white text-ink-700 hover:bg-ink-50'
+                    }`}
+                  >
+                    Specific Quiz
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExportScope('course')}
+                    className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
+                      exportScope === 'course'
+                        ? 'border-primary-600 bg-primary-50 text-primary-700'
+                        : 'border-ink-200 bg-white text-ink-700 hover:bg-ink-50'
+                    }`}
+                  >
+                    Whole Course
+                  </button>
+                </div>
+              </div>
+
+              {exportScope === 'quiz' ? (
+                <div>
+                  <label htmlFor="export-quiz-select" className="block text-sm font-medium text-ink-700 mb-1">
+                    Quiz / Exam
+                  </label>
+                  {exportOptionsLoading ? (
+                    <p className="text-sm text-ink-500 py-2">Loading your quizzes…</p>
+                  ) : exportQuizzes.length === 0 ? (
+                    <p className="rounded-lg border border-ink-200 bg-ink-50 p-3 text-sm text-ink-600">
+                      You do not have any quizzes yet.
+                    </p>
+                  ) : (
+                    <select
+                      id="export-quiz-select"
+                      value={selectedExportQuizId}
+                      onChange={(e) => setSelectedExportQuizId(e.target.value)}
+                      className="w-full rounded-lg border border-ink-300 px-3 py-2 text-sm text-ink-900 focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
+                    >
+                      {exportQuizzes.map((quiz) => (
+                        <option key={quiz._id} value={quiz._id}>
+                          {quiz.title}{quiz.courseTitle ? ` (${quiz.courseTitle})` : ''}{quiz.accessCode ? ` · #${quiz.accessCode}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              ) : (
+                <div>
+                  <label htmlFor="export-course-select" className="block text-sm font-medium text-ink-700 mb-1">
+                    Course
+                  </label>
+                  {exportOptionsLoading ? (
+                    <p className="text-sm text-ink-500 py-2">Loading your courses…</p>
+                  ) : exportCourses.length === 0 ? (
+                    <p className="rounded-lg border border-ink-200 bg-ink-50 p-3 text-sm text-ink-600">
+                      You do not have any courses yet.
+                    </p>
+                  ) : (
+                    <select
+                      id="export-course-select"
+                      value={selectedExportCourseId}
+                      onChange={(e) => setSelectedExportCourseId(e.target.value)}
+                      className="w-full rounded-lg border border-ink-300 px-3 py-2 text-sm text-ink-900 focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
+                    >
+                      {exportCourses.map((course) => (
+                        <option key={course._id} value={course._id}>
+                          {course.title}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <span className="block text-sm font-medium text-ink-700 mb-2">File Format</span>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setExportFormat('xlsx')}
+                    className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
+                      exportFormat === 'xlsx'
+                        ? 'border-primary-600 bg-primary-50 text-primary-700'
+                        : 'border-ink-200 bg-white text-ink-700 hover:bg-ink-50'
+                    }`}
+                  >
+                    Excel (.xlsx)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExportFormat('csv')}
+                    className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
+                      exportFormat === 'csv'
+                        ? 'border-primary-600 bg-primary-50 text-primary-700'
+                        : 'border-ink-200 bg-white text-ink-700 hover:bg-ink-50'
+                    }`}
+                  >
+                    CSV (.csv)
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-6 flex justify-end gap-3 border-t border-ink-100 pt-4">
+              <button
+                type="button"
+                disabled={exporting}
+                onClick={() => setExportModalOpen(false)}
+                className="rounded-lg px-4 py-2 text-sm font-medium text-ink-600 hover:text-ink-800 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={
+                  exporting
+                  || exportOptionsLoading
+                  || (exportScope === 'quiz' ? !selectedExportQuizId : !selectedExportCourseId)
+                }
+                onClick={() => void handleExportMarks()}
+                className="rounded-lg bg-primary-700 px-4 py-2 text-sm font-semibold text-white hover:bg-primary-800 disabled:opacity-50"
+              >
+                {exporting ? 'Exporting…' : `Download ${exportFormat === 'xlsx' ? 'Excel (.xlsx)' : 'CSV (.csv)'}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

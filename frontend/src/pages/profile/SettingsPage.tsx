@@ -5,6 +5,7 @@ import toast from 'react-hot-toast';
 import PasswordInput from '../../components/shared/PasswordInput';
 import { usePreferencesStore } from '../../store/preferencesStore';
 import api from '../../services/api';
+import { getErrorMessage } from '../../utils/errorMessage';
 
 type PasswordForm = { currentPassword: string; newPassword: string; confirmPassword: string };
 
@@ -20,7 +21,9 @@ const SettingsPage = () => {
       reset();
       toast.success('Your password has been changed.');
     } catch (error: any) {
-      setPasswordError(error.response?.data?.error?.message || error.response?.data?.message || 'Could not change your password. Please try again.');
+      const msg = getErrorMessage(error, 'Could not change your password. Please try again.');
+      setPasswordError(msg);
+      toast.error(msg);
     }
   };
 

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../../../services/api';
+import { getErrorMessage } from '../../../utils/errorMessage';
 import toast from 'react-hot-toast';
 import {
   KeyIcon,
@@ -95,7 +96,9 @@ const JoinQuizPage = () => {
     e.preventDefault();
 
     if (code.length !== 4) {
-      setError('Please enter a valid 4-digit code');
+      const msg = 'Please enter a valid 4-digit exam code.';
+      setError(msg);
+      toast.error(msg);
       return;
     }
 
@@ -107,7 +110,10 @@ const JoinQuizPage = () => {
       setQuizDetails(response.data.data);
       toast.success('Exam found!');
     } catch (err: any) {
-      const message = err.response?.data?.error?.message || 'Invalid or expired code';
+      const message = getErrorMessage(
+        err,
+        'Incorrect exam code. Please check the 4-digit code from your teacher and try again.'
+      );
       setError(message);
       toast.error(message);
     } finally {
@@ -165,17 +171,19 @@ const JoinQuizPage = () => {
       
       navigate(`/quiz/take/${attemptId}`);
     } catch (err: any) {
-      const message = err.response?.data?.error?.message || 'Failed to start exam';
+      const message = getErrorMessage(err, 'Failed to start exam. Please try again.');
       
       // Check if quiz has expired
       if (message === 'QUIZ_EXPIRED' || message.toLowerCase().includes('expired')) {
         setIsExpired(true);
         setCanStart(false);
-        toast.error('This exam has expired and is no longer accessible.');
+        const expiredMsg = 'This exam has expired and is no longer accessible.';
+        toast.error(expiredMsg);
+        setError(expiredMsg);
       } else {
         toast.error(message);
+        setError(message);
       }
-      setError(message);
     } finally {
       setStarting(false);
     }
@@ -245,7 +253,7 @@ const JoinQuizPage = () => {
 
               <button
                 type="submit"
-                disabled={loading || code.length !== 4}
+                disabled={loading}
                 className="w-full flex justify-center items-center py-3 px-4 border border-transparent rounded-xl text-base font-medium text-white bg-primary-700 hover:bg-primary-800 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 {loading ? (

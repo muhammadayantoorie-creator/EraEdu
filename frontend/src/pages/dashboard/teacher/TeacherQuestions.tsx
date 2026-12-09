@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { DataTable } from '../../../components/shared';
 import QuestionBatchModal, { type BankQuestion } from '../../../components/shared/QuestionBatchModal';
 import api from '../../../services/api';
+import { getErrorMessage } from '../../../utils/errorMessage';
 import toast from 'react-hot-toast';
 import {
   PlusIcon,
@@ -51,7 +52,7 @@ const TeacherQuestions = () => {
       setTopics(topicsRes.data.data || []);
     } catch (error) {
       console.error('Error fetching data:', error);
-      setLoadError('Questions and topics could not be loaded. Please try again.');
+      setLoadError(getErrorMessage(error, 'Questions and topics could not be loaded. Please try again.'));
     } finally {
       setLoading(false);
     }
@@ -98,7 +99,7 @@ const TeacherQuestions = () => {
       toast.success('Question deleted');
       setQuestions(questions.filter((q) => q._id !== question._id));
     } catch (error) {
-      toast.error('Failed to delete question');
+      toast.error(getErrorMessage(error, 'Failed to delete question. Please try again.'));
     }
   };
 

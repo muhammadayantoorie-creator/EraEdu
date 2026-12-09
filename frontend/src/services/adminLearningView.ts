@@ -5,12 +5,14 @@ export interface ReportAttempt {
   teacherId: string | null; teacherName: string; teacherEmail: string;
   courseId: string | null; courseTitle: string; testId: string; testTitle: string; testType: string;
   topicTitle: string | null; status: string; percentage: number | null;
+  obtainedMarks?: number | null; maxMarks?: number;
   gradeSource: 'in_progress' | 'pending' | 'teacher' | 'automatic';
   startedAt: string | null; completedAt: string | null; referenceIssues: string[];
 }
 export interface AdminLearningActivity {
   summary: { totalTeachers: number; totalStudents: number; totalCourses: number; totalTests: number;
-    completedAttempts: number; averageScore: number | null; passRate: number | null; pendingReviews: number };
+    completedAttempts: number; averageScore: number | null; passRate: number | null;
+    avgMarks?: number | null; avgMaxMarks?: number | null; reviewedAttempts?: number; pendingReviews: number };
   teachers: ReportPerson[]; students: ReportPerson[]; courses: ReportCourse[];
   enrollments: { id: string; courseId: string; studentId: string; joinedAt: string | null }[];
   attempts: ReportAttempt[];

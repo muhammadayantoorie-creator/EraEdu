@@ -4,6 +4,7 @@ import { useForm } from 'react-hook-form';
 import { useAuthStore } from '../../store/authStore';
 import toast from 'react-hot-toast';
 import PasswordInput from '../../components/shared/PasswordInput';
+import { getErrorMessage } from '../../utils/errorMessage';
 
 const LoginPage = () => {
   const { login, isLoading, sessionNotice } = useAuthStore();
@@ -20,7 +21,7 @@ const LoginPage = () => {
 
   const onSubmit = async (data: any) => {
     try { await login(data); }
-    catch (error: any) { toast.error(error.response?.data?.error?.message || error.response?.data?.message || 'Login failed. Please check your details.'); }
+    catch (error: any) { toast.error(getErrorMessage(error, 'Login failed. Please check your email and password.')); }
   };
 
   return <div>

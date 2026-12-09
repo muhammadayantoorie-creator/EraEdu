@@ -77,8 +77,12 @@ const DashboardPage: React.FC = () => {
               </div>
               <div className="ml-5 w-0 flex-1">
                 <dl>
-                  <dt className="text-sm font-medium text-gray-500 truncate">Average Score</dt>
-                  <dd className="text-lg font-medium text-gray-900">{stats?.averageScore != null ? `${stats.averageScore.toFixed(1)}%` : 'No released results'}</dd>
+                  <dt className="text-sm font-medium text-gray-500 truncate">Average Marks</dt>
+                  <dd className="text-lg font-medium text-gray-900">
+                    {stats?.avgMarks != null && stats?.avgMaxMarks != null
+                      ? `${stats.avgMarks} / ${stats.avgMaxMarks}`
+                      : 'Pending review'}
+                  </dd>
                 </dl>
               </div>
             </div>

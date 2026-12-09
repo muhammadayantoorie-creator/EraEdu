@@ -97,9 +97,15 @@ export interface Analytics {
   quizzesCompleted: number; // Added
   averageScore: number | null;
   passRate: number | null;
+  avgMarks?: number | null;
+  avgMaxMarks?: number | null;
+  totalMarksObtained?: number;
+  totalMarksPossible?: number;
+  reviewedAttempts?: number;
+  passedAttempts?: number;
   pendingReviews?: number;
   streakDays: number; // Changed from streak
-  
+
   // Keep old ones optional if needed
   enrolledCoursesCount?: number;
   totalQuestionsAnswered?: number;

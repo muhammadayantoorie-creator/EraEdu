@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { DataTable } from '../../../components/shared';
 import api from '../../../services/api';
+import { getErrorMessage } from '../../../utils/errorMessage';
 import toast from 'react-hot-toast';
 import {
   PlusIcon,
@@ -61,7 +62,7 @@ const TeacherTopics = () => {
       setCourses(coursesRes.data.data || []);
     } catch (error) {
       console.error('Error fetching data:', error);
-      setLoadError('Topics could not be loaded. Please try again.');
+      setLoadError(getErrorMessage(error, 'Topics could not be loaded. Please try again.'));
     } finally {
       setLoading(false);
     }
@@ -112,7 +113,7 @@ const TeacherTopics = () => {
       setModalOpen(false);
       fetchData();
     } catch (error) {
-      toast.error('Failed to save topic');
+      toast.error(getErrorMessage(error, 'Failed to save topic. Please try again.'));
     }
   };
 
@@ -124,7 +125,7 @@ const TeacherTopics = () => {
       toast.success('Topic deleted');
       setTopics(topics.filter((t) => t._id !== topic._id));
     } catch (error: any) {
-      toast.error(error.response?.data?.error?.message || 'Failed to delete topic');
+      toast.error(getErrorMessage(error, 'Failed to delete topic. Please try again.'));
     }
   };
 

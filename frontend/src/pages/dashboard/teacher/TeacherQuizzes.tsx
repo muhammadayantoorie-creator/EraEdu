@@ -7,6 +7,8 @@ import {
   calculateTotalPoints,
   type AssessmentQuestionType,
 } from '../../../services/questionAssessment';
+import { downloadQuizMarks } from '../../../services/marksExport';
+import { getErrorMessage } from '../../../utils/errorMessage';
 import toast from 'react-hot-toast';
 import {
   PlusIcon,
@@ -16,6 +18,7 @@ import {
   ClipboardDocumentIcon,
   CheckCircleIcon,
   ClockIcon,
+  ArrowDownTrayIcon,
 } from '@heroicons/react/24/outline';
 
 interface Quiz {
@@ -137,6 +140,23 @@ const TeacherQuizzes = () => {
   const [creatingCourse, setCreatingCourse] = useState(false);
   const [newCourseTitle, setNewCourseTitle] = useState('');
   const [creatingCourseLoading, setCreatingCourseLoading] = useState(false);
+  const [downloadingQuizId, setDownloadingQuizId] = useState<string | null>(null);
+
+  const handleDownloadQuizExcel = async (quiz: Quiz) => {
+    setDownloadingQuizId(quiz._id);
+    try {
+      const result = await downloadQuizMarks(quiz._id, quiz.title, 'xlsx');
+      if (result.rowCount === 0) {
+        toast(`No completed student submissions found for "${quiz.title}" yet.`);
+        return;
+      }
+      toast.success(`Downloaded "${quiz.title}" marks (Excel)!`);
+    } catch (error: any) {
+      toast.error(getErrorMessage(error, 'Failed to download quiz marks.'));
+    } finally {
+      setDownloadingQuizId(null);
+    }
+  };
 
   const createEmptyQuestion = (questionType: AssessmentQuestionType = 'multipleChoice'): QuestionItem => ({
     text: '',
@@ -198,8 +218,8 @@ const TeacherQuizzes = () => {
       const response = await api.get('/courses/teacher/questions');
       setBankQuestions(response.data.data || []);
       setBankError(null);
-    } catch {
-      setBankError('Question bank could not be loaded. Please try again.');
+    } catch (error) {
+      setBankError(getErrorMessage(error, 'Question bank could not be loaded. Please try again.'));
     } finally {
       setBankLoading(false);
     }
@@ -223,8 +243,7 @@ const TeacherQuizzes = () => {
       setQuizzes(response.data.data || []);
     } catch (error: any) {
       console.error('Error fetching exams:', error);
-      const message = error.response?.data?.message || 'Failed to load exams';
-      toast.error(message);
+      toast.error(getErrorMessage(error, 'Failed to load exams.'));
       setQuizzes([]);
     } finally {
       setLoading(false);
@@ -237,6 +256,7 @@ const TeacherQuizzes = () => {
       setTeacherCourses(response.data.data || []);
     } catch (error) {
       console.error('Error fetching teacher courses:', error);
+      toast.error(getErrorMessage(error, 'Failed to load your courses.'));
       setTeacherCourses([]);
     }
   };
@@ -264,7 +284,7 @@ const TeacherQuizzes = () => {
       setCreatingCourse(false);
       toast.success('Course created and selected');
     } catch (error: any) {
-      toast.error(error.response?.data?.message || error.response?.data?.error?.message || 'Unable to create the course');
+      toast.error(getErrorMessage(error, 'Unable to create the course.'));
     } finally {
       setCreatingCourseLoading(false);
     }
@@ -420,8 +440,7 @@ const TeacherQuizzes = () => {
       fetchQuizzes();
     } catch (error: any) {
       console.error('Save Exam Error:', error);
-      const message = error.response?.data?.error?.message || error.response?.data?.message || error.message || 'Failed to save exam';
-      toast.error(message);
+      toast.error(getErrorMessage(error, 'Failed to save exam.'));
     }
   };
 
@@ -433,7 +452,7 @@ const TeacherQuizzes = () => {
       toast.success('Exam deleted');
       setQuizzes(quizzes.filter((q) => q._id !== quiz._id));
     } catch (error) {
-      toast.error((error as any).response?.data?.error?.message || 'Failed to delete exam');
+      toast.error(getErrorMessage(error, 'Failed to delete exam.'));
     }
   };
 
@@ -527,24 +546,38 @@ const TeacherQuizzes = () => {
     {
       key: '_id' as keyof Quiz,
       header: 'Actions',
-      render: (quiz: Quiz) => (
-        <div className="flex items-center gap-2">
-          <button
-            onClick={(event) => { event.stopPropagation(); requestQuizOpen(quiz); }}
-            className="p-1.5 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-            title="Edit"
-          >
-            <PencilIcon className="h-5 w-5" />
-          </button>
-          <button
-            onClick={(event) => { event.stopPropagation(); handleDelete(quiz); }}
-            className="p-1.5 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-            title="Delete"
-          >
-            <TrashIcon className="h-5 w-5" />
-          </button>
-        </div>
-      ),
+      render: (quiz: Quiz) => {
+        const isDownloading = downloadingQuizId === quiz._id;
+        return (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={isDownloading}
+              onClick={(event) => { event.stopPropagation(); void handleDownloadQuizExcel(quiz); }}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-primary-700 bg-primary-50 hover:bg-primary-100 rounded-lg transition-colors disabled:opacity-50"
+              title="Download quiz marks as Excel (.xlsx)"
+              aria-label={`Download Excel marks for ${quiz.title}`}
+            >
+              <ArrowDownTrayIcon className="h-4 w-4" />
+              {isDownloading ? 'Exporting…' : 'Excel'}
+            </button>
+            <button
+              onClick={(event) => { event.stopPropagation(); requestQuizOpen(quiz); }}
+              className="p-1.5 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+              title="Edit"
+            >
+              <PencilIcon className="h-5 w-5" />
+            </button>
+            <button
+              onClick={(event) => { event.stopPropagation(); handleDelete(quiz); }}
+              className="p-1.5 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+              title="Delete"
+            >
+              <TrashIcon className="h-5 w-5" />
+            </button>
+          </div>
+        );
+      },
     },
   ];
 

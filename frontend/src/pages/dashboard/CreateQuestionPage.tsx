@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { FiPlus, FiCheck, FiArrowLeft } from 'react-icons/fi';
 import api from '../../services/api';
 import toast from 'react-hot-toast';
+import { getErrorMessage } from '../../utils/errorMessage';
 
 type QuestionType = 'multipleChoice' | 'shortAnswer';
 type Difficulty = 'Easy' | 'Medium' | 'Hard';
@@ -87,7 +88,7 @@ const CreateQuestionPage = () => {
       setAcceptableAnswers('');
       setExplanation('');
     } catch (error: any) {
-      toast.error(error.response?.data?.error?.message || 'Failed to create question');
+      toast.error(getErrorMessage(error, 'Failed to create question.'));
     } finally {
       setLoading(false);
     }

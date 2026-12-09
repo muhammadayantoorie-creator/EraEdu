@@ -52,6 +52,7 @@ app.use(cors({
     return callback(new Error('Not allowed by CORS'), false);
   },
   credentials: true,
+  exposedHeaders: ['Content-Disposition', 'X-Export-Row-Count', 'X-Export-Title', 'X-Export-Course-Title'],
 }));
 app.use(cookieParser());
 

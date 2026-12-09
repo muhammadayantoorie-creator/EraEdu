@@ -33,11 +33,12 @@ export const enrollInCourse = asyncHandler(async (req: Request, res: Response) =
 
 export const enrollByCourseCode = asyncHandler(async (req: Request, res: Response) => {
   const { courseCode } = req.body;
-  if (!courseCode) {
-    res.status(400).json({ success: false, message: 'Course code is required' });
+  if (!courseCode || typeof courseCode !== 'string' || !courseCode.trim()) {
+    const message = 'Please enter a 6-character course code.';
+    res.status(400).json({ success: false, message, error: { message } });
     return;
   }
-  const result = await courseService.enrollByCourseCode(req.user!._id.toString(), courseCode);
+  const result = await courseService.enrollByCourseCode(req.user!._id.toString(), courseCode.trim());
   res.status(200).json({
     success: true,
     data: result,

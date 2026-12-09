@@ -10,13 +10,13 @@ export default function AnalyticsPage() {
   </div>;
   return <main className="mx-auto max-w-5xl space-y-6 p-6">
     <h1 className="text-2xl font-bold text-gray-900">Your exam analytics</h1>
-    <p className="text-gray-700">Scores include completed multiple-choice exams, topic exams and published teacher grades. Exams with written answers await a final teacher grade. A grade of 60% or higher passes.</p>
+    <p className="text-gray-700">Marks reflect teacher-graded exams and completed topic practice quizzes. Teacher-assigned exams await manual grading before marks appear.</p>
     <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
       <div className="rounded-lg border bg-white p-6"><dt>Enrolled courses</dt><dd className="text-2xl font-semibold">{stats?.coursesEnrolled ?? '—'}</dd></div>
-      <div className="rounded-lg border bg-white p-6"><dt>Completed exams</dt><dd className="text-2xl font-semibold">{stats?.quizzesCompleted ?? '—'}</dd></div>
-      <div className="rounded-lg border bg-white p-6"><dt>Released average score</dt><dd className="text-2xl font-semibold">{stats?.averageScore != null ? `${stats.averageScore}%` : 'No released results'}</dd></div>
-      <div className="rounded-lg border bg-white p-6"><dt>Pass rate</dt><dd className="text-2xl font-semibold">{stats?.passRate != null ? `${stats.passRate}%` : 'No released results'}</dd></div>
+      <div className="rounded-lg border bg-white p-6"><dt>Submitted exams</dt><dd className="text-2xl font-semibold">{stats?.quizzesCompleted ?? '—'}</dd></div>
+      <div className="rounded-lg border bg-white p-6"><dt>Average marks</dt><dd className="text-2xl font-semibold">{stats?.avgMarks != null && stats?.avgMaxMarks != null ? `${stats.avgMarks} / ${stats.avgMaxMarks}` : 'Pending review'}</dd></div>
+      <div className="rounded-lg border bg-white p-6"><dt>Total marks earned</dt><dd className="text-2xl font-semibold">{(stats?.reviewedAttempts || 0) > 0 ? `${stats?.totalMarksObtained ?? 0} / ${stats?.totalMarksPossible ?? 0}` : 'Pending review'}</dd></div>
     </dl>
-    {!!stats?.pendingReviews && <p role="status" className="rounded bg-amber-50 p-4 text-amber-900">{stats.pendingReviews} result(s) pending teacher review.</p>}
+    {!!stats?.pendingReviews && <p role="status" className="rounded bg-amber-50 p-4 text-amber-900">{stats.pendingReviews} submission(s) pending teacher grading.</p>}
   </main>;
 }

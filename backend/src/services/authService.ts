@@ -218,10 +218,10 @@ export const authService = {
     try {
       decoded = jwt.verify(tempToken, config.jwtSecret);
     } catch {
-      throw new Error('Face verification session expired. Please log in again.');
+      throw createHttpError('Face verification session expired. Please log in again.', 401);
     }
 
-    if (decoded.type !== 'face_verification') throw new Error('Invalid verification token');
+    if (decoded.type !== 'face_verification') throw createHttpError('Invalid verification token.', 401);
 
     const { data: user, error } = await supabase
       .from('users')
@@ -229,12 +229,12 @@ export const authService = {
       .eq('id', decoded.id)
       .single();
 
-    if (error || !user) throw new Error('User not found');
+    if (error || !user) throw createHttpError('User not found', 404);
     assertActiveAccount(user);
     if (!['student', 'teacher', 'admin'].includes(user.role)) throw createHttpError('This account has no supported access role. Please contact support.', 403);
 
     if (!Array.isArray(liveFaceEncoding) || liveFaceEncoding.length === 0) {
-      throw new Error('Invalid face data submitted');
+      throw createHttpError('Invalid face data submitted. Please retry camera verification.', 400);
     }
 
     if (!user.face_encoding) {
@@ -243,7 +243,7 @@ export const authService = {
         .update({ face_encoding: JSON.stringify(liveFaceEncoding) })
         .eq('id', user.id);
 
-      if (saveErr) throw new Error('Failed to enroll face. Please try again.');
+      if (saveErr) throw createHttpError('Failed to enroll face. Please try again.', 503);
     } else {
       let storedEncoding: number[];
       try {
@@ -251,11 +251,11 @@ export const authService = {
           ? JSON.parse(user.face_encoding)
           : user.face_encoding;
       } catch {
-        throw new Error('Stored face data is corrupted. Please re-register your face.');
+        throw createHttpError('Stored face data is corrupted. Please re-register your face.', 400);
       }
 
       if (liveFaceEncoding.length !== storedEncoding.length) {
-        throw new Error('Invalid face data submitted');
+        throw createHttpError('Invalid face data submitted. Please retry camera verification.', 400);
       }
 
       const distance = Math.sqrt(
@@ -264,7 +264,7 @@ export const authService = {
 
       const MATCH_THRESHOLD = 0.6;
       if (distance > MATCH_THRESHOLD) {
-        throw new Error('Face verification failed. The face does not match our records.');
+        throw createHttpError('Face verification failed. The face does not match our records.', 401);
       }
     }
 

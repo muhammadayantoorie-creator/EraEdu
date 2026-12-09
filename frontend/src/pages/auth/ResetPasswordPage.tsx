@@ -3,6 +3,7 @@ import { useForm } from 'react-hook-form';
 import toast from 'react-hot-toast';
 import { useAuthStore } from '../../store/authStore';
 import PasswordInput from '../../components/shared/PasswordInput';
+import { getErrorMessage } from '../../utils/errorMessage';
 
 interface ResetPasswordFormValues {
   password: string;
@@ -22,8 +23,7 @@ const ResetPasswordPage = () => {
       toast.success(message);
       navigate('/login');
     } catch (error: any) {
-      const message = error.response?.data?.message || error.response?.data?.error?.message || 'Failed to reset password';
-      toast.error(message);
+      toast.error(getErrorMessage(error, 'Failed to reset password. Please request a new reset link.'));
     }
   };
 

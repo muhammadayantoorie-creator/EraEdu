@@ -208,14 +208,14 @@ export const courseService = {
 
   async enrollByCourseCode(userId: string, courseCode: string) {
     // Find the course by code
-    const { data: course, error: courseError } = await supabase
+    const { data: course, error: lookupError } = await supabase
       .from('courses')
       .select('id, title')
       .eq('course_code', courseCode.toUpperCase())
       .single();
 
-    if (courseError || !course) {
-      throw new Error('Invalid course code. Please check and try again.');
+    if (lookupError || !course) {
+      throw courseError('Incorrect course code. Please check the 6-character course code from your teacher and try again.', 404);
     }
 
     const created = await enrollCourseAtomically(course.id, userId);
@@ -458,7 +458,7 @@ export const courseService = {
       .single();
 
     if (!topic) {
-      throw new Error('Topic not found');
+      throw courseError('Topic not found', 404);
     }
 
     const { data: course } = await supabase
@@ -499,7 +499,7 @@ export const courseService = {
       .single();
 
     if (!topic) {
-      throw new Error('Topic not found');
+      throw courseError('Topic not found', 404);
     }
 
     const { data: course } = await supabase
@@ -579,7 +579,7 @@ export const courseService = {
         .single();
 
       if (!topic) {
-        throw new Error('Topic not found');
+        throw courseError('Topic not found', 404);
       }
 
       const { data: course } = await supabase
@@ -640,7 +640,7 @@ export const courseService = {
       .single();
 
     if (!question) {
-      throw new Error('Question not found');
+      throw courseError('Question not found', 404);
     }
 
     if (question.topic_id) {
@@ -651,7 +651,7 @@ export const courseService = {
         .single();
 
       if (!topic) {
-        throw new Error('Topic not found');
+        throw courseError('Topic not found', 404);
       }
 
       const { data: course } = await supabase
@@ -715,7 +715,7 @@ export const courseService = {
       .single();
 
     if (!question) {
-      throw new Error('Question not found');
+      throw courseError('Question not found', 404);
     }
 
     if (question.topic_id) {
@@ -726,7 +726,7 @@ export const courseService = {
         .single();
 
       if (!topic) {
-        throw new Error('Topic not found');
+        throw courseError('Topic not found', 404);
       }
 
       const { data: course } = await supabase

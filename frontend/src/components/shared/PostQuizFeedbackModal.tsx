@@ -80,8 +80,20 @@ const PostQuizFeedbackModal = ({ attemptId }: Props) => {
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (submitLock.current || alreadySubmitted) return;
-    if (!attemptId || rating === 0) { setFormError('Please select a rating from 1 to 5.'); firstStarRef.current?.focus(); return; }
-    if (improvements.trim().length < 5) { setFormError('Please enter at least 5 characters about what we can improve.'); improvementsRef.current?.focus(); return; }
+    if (!attemptId || rating === 0) {
+      const msg = 'Please select a rating from 1 to 5.';
+      setFormError(msg);
+      toast.error(msg);
+      firstStarRef.current?.focus();
+      return;
+    }
+    if (improvements.trim().length < 5) {
+      const msg = 'Please enter at least 5 characters about what we can improve.';
+      setFormError(msg);
+      toast.error(msg);
+      improvementsRef.current?.focus();
+      return;
+    }
     submitLock.current = true;
     setSubmitting(true);
     setFormError(null);
@@ -94,19 +106,20 @@ const PostQuizFeedbackModal = ({ attemptId }: Props) => {
       const status = error.response?.status;
       const payload = error.response?.data?.error;
       const message = typeof payload?.message === 'string' ? payload.message : '';
+      let displayError = 'Feedback could not be sent right now. Your entries are still here; please retry.';
       if (status === 409 && message === 'Feedback has already been submitted for this attempt') {
         rememberSubmission();
         setAlreadySubmitted(true);
-        setFormError('Feedback has already been submitted for this exam. No second response was saved.');
+        displayError = 'Feedback has already been submitted for this exam. No second response was saved.';
       } else if (status === 400 && Array.isArray(payload?.fields) && payload.fields.length) {
-        setFormError(`${payload.fields[0].field}: ${payload.fields[0].message}`);
+        displayError = `${payload.fields[0].field}: ${payload.fields[0].message}`;
       } else if (status === 400 || status === 403 || status === 404 || status === 409) {
-        setFormError(message || 'This exam cannot accept feedback.');
+        displayError = message || 'This exam cannot accept feedback.';
       } else if (status === 503 && message === schemaMessage) {
-        setFormError(message);
-      } else {
-        setFormError('Feedback could not be sent right now. Your entries are still here; please retry.');
+        displayError = message;
       }
+      setFormError(displayError);
+      toast.error(displayError);
     } finally { submitLock.current = false; setSubmitting(false); }
   };
 

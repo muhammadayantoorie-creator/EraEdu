@@ -48,25 +48,29 @@ export const accessQuizByCode = asyncHandler(async (req: Request, res: Response)
   const userId = req.user!._id.toString();
   const userRole = req.user!.role;
 
-  if (!code) {
+  if (!code || !code.trim()) {
+    const message = 'Please enter an exam code.';
     res.status(400).json({
       success: false,
-      error: { message: 'Code is required' }
+      message,
+      error: { message }
     });
     return;
   }
 
   try {
-    const result = await quizCodeService.accessByCode(code, userId, userRole);
+    const result = await quizCodeService.accessByCode(code.trim(), userId, userRole);
 
     res.status(200).json({
       success: true,
       data: result
     });
   } catch (error: any) {
+    const message = error.message || 'Incorrect exam code. Please check the code and try again.';
     res.status(error.statusCode || 400).json({
       success: false,
-      error: { message: error.message }
+      message,
+      error: { message }
     });
   }
 });

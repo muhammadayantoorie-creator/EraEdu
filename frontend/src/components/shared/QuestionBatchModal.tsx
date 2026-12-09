@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import api from '../../services/api';
 import toast from 'react-hot-toast';
+import { getErrorMessage } from '../../utils/errorMessage';
 
 type TopicOption = { _id: string; title: string; courseName?: string };
 export type BankQuestion = {
@@ -58,7 +59,12 @@ export default function QuestionBatchModal({ topics, initialTopicId, editingQues
       || !question.points
       || (question.questionType === 'multipleChoice' && question.options.some(option => !option))
       || (question.questionType === 'shortAnswer' && !question.correctAnswers.length));
-    if (invalid >= 0) { setError(`Complete question ${invalid + 1} (including valid points 1–1000) before saving.`); return; }
+    if (invalid >= 0) {
+      const msg = `Complete question ${invalid + 1} (including valid points 1–1000) before saving.`;
+      setError(msg);
+      toast.error(msg);
+      return;
+    }
     pending.current = true;
     setSaving(true);
     try {
@@ -74,7 +80,9 @@ export default function QuestionBatchModal({ topics, initialTopicId, editingQues
       toast.success(editingQuestion ? 'Question updated.' : `${questions.length} question${questions.length === 1 ? '' : 's'} saved.`);
       onSaved();
     } catch (error: any) {
-      setError(error.response?.data?.error?.message || error.response?.data?.message || 'Unable to save questions. Your draft is unchanged; please retry.');
+      const msg = getErrorMessage(error, 'Unable to save questions. Your draft is unchanged; please retry.');
+      setError(msg);
+      toast.error(msg);
     } finally { pending.current = false; setSaving(false); }
   };
 

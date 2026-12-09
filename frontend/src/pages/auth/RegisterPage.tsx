@@ -5,6 +5,7 @@ import { useAuthStore } from '../../store/authStore';
 import toast from 'react-hot-toast';
 import { CameraIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import PasswordInput from '../../components/shared/PasswordInput';
+import { getErrorMessage } from '../../utils/errorMessage';
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
 const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/jpg'];
@@ -29,11 +30,15 @@ const RegisterPage = () => {
     if (!file) return;
 
     if (!ALLOWED_TYPES.includes(file.type)) {
-      setPictureError('Only JPG and PNG images are allowed.');
+      const msg = 'Only JPG and PNG images are allowed.';
+      setPictureError(msg);
+      toast.error(msg);
       return;
     }
     if (file.size > MAX_FILE_SIZE) {
-      setPictureError('Image must be smaller than 5MB.');
+      const msg = 'Image must be smaller than 5MB.';
+      setPictureError(msg);
+      toast.error(msg);
       return;
     }
 
@@ -73,12 +78,7 @@ const RegisterPage = () => {
       toast.success('Registration complete. Please log in.');
       navigate('/login');
     } catch (error: any) {
-      const message = error.response?.data?.message
-        || error.response?.data?.error?.message
-        || (error.code === 'ECONNABORTED'
-          ? 'Registration timed out. Please try again.'
-          : 'Cannot connect to the EraEdu server. Start the backend and verify its Supabase configuration.');
-      toast.error(message);
+      toast.error(getErrorMessage(error, 'Registration failed. Please check your details and try again.'));
     }
   };
 

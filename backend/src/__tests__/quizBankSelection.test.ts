@@ -60,7 +60,10 @@ describe('bank questions in teacher exams', () => {
       questionId: `quiz-1-q${index}`,
       selectedAnswer: optionOrderForAttempt(3, attemptId, index).indexOf(canonical),
     }));
-    expect(normalizeAttemptAnswers('quiz-1', attemptId, saved(), answers).score).toBe(1);
+    const normalized = normalizeAttemptAnswers('quiz-1', attemptId, saved(), answers);
+    expect(normalized.score).toBe(0);
+    expect(normalized.answers.map((a) => a.selectedAnswer)).toEqual([1, 0, 2]);
+    expect(normalized.answers.every((a) => a.isCorrect === null)).toBe(true);
     bankRows[0].options[0] = 'Changed after creation';
     expect(saved()[0].options[0]).toBe('A');
     bankRows[0].options[0] = 'A';

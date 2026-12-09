@@ -1,5 +1,5 @@
 import { readAllRows } from './analyticsService';
-import { finalResultPercentage, summarizeResults } from './resultMetrics';
+import { finalResultMarks, finalResultPercentage, summarizeResults } from './resultMetrics';
 
 // Admin reports use the complete platform population, rather than treating the
 // administrator's account as a teacher. Only public report fields leave here.
@@ -14,7 +14,7 @@ export const adminLearningService = {
         read('teacher_quizzes', 'id, title, course_id, teacher_id'),
         read('topics', 'id, title, course_id'),
         read('quizzes', 'id, title, topic_id'),
-        read('quiz_attempts', 'id, user_id, quiz_id, topic_id, status, score, max_score, teacher_grade, teacher_quiz_snapshot, started_at, completed_at'),
+        read('quiz_attempts', 'id, user_id, quiz_id, topic_id, status, score, max_score, teacher_grade, answers, teacher_quiz_snapshot, started_at, completed_at'),
       ]);
       const byId = (rows: any[]) => new Map(rows.map(row => [row.id, row]));
       const userMap = byId(users), courseMap = byId(courses), teacherTestMap = byId(teacherTests);
@@ -52,7 +52,14 @@ export const adminLearningService = {
           totalCourses: courses.length,
           totalTests: teacherTests.length + topicTests.length,
           completedAttempts: attempts.filter(attempt => attempt.status === 'completed').length,
-          averageScore: results.avgScore, passRate: results.passRate, pendingReviews: results.pendingReviews,
+          averageScore: results.avgScore,
+          passRate: results.passRate,
+          avgMarks: results.avgMarks,
+          avgMaxMarks: results.avgMaxMarks,
+          totalMarksObtained: results.totalMarksObtained,
+          totalMarksPossible: results.totalMarksPossible,
+          reviewedAttempts: results.reviewedAttempts,
+          pendingReviews: results.pendingReviews,
         },
         teachers: [...teacherIds].map(profile).sort((a, b) => a.name.localeCompare(b.name)),
         students: [...learnerIds].map(profile),
@@ -71,15 +78,18 @@ export const adminLearningService = {
           const teacher = teacherId ? profile(teacherId) : null;
           const student = profile(attempt.user_id);
           const percentage = finalResultPercentage(attempt);
+          const marks = finalResultMarks(attempt);
           return {
             id: attempt.id, studentId: attempt.user_id, studentName: student.name, studentEmail: student.email,
             teacherId, teacherName: teacher?.name || 'Unassigned teacher', teacherEmail: teacher?.email || '',
             courseId: courseId || null, courseTitle: course?.title || 'Course unavailable',
             testId: attempt.quiz_id, testTitle: test?.title || 'Test unavailable', testType: isTopic ? 'Topic test' : 'Teacher test',
             topicTitle: topic?.title || null, status: attempt.status,
+            obtainedMarks: marks ? marks.obtainedMarks : null,
+            maxMarks: marks ? marks.maxMarks : (Number(attempt.max_score) || 0),
             percentage: percentage === null ? null : Math.round(percentage * 10) / 10,
-            gradeSource: attempt.status !== 'completed' ? 'in_progress' : percentage === null ? 'pending'
-              : attempt.teacher_grade !== null && attempt.teacher_grade !== undefined ? 'teacher' : 'automatic',
+            gradeSource: attempt.status !== 'completed' ? 'in_progress' : marks === null ? 'pending'
+              : !isTopic ? 'teacher' : 'automatic',
             startedAt: attempt.started_at, completedAt: attempt.completed_at,
             referenceIssues: [!userMap.has(attempt.user_id) && 'Student unavailable', !test && 'Test unavailable',
               !course && 'Course unavailable', isTopic && !topic && 'Topic unavailable',

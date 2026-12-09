@@ -8,8 +8,11 @@ import { buildAdminRoster, matchesReportSearch, reportPage, type AdminLearningAc
 
 const teacherMatches = (selected: string, id: string | null) => selected === 'all' || (selected === 'unassigned' ? !id : selected === id);
 const dateLabel = (value: string | null) => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : 'Not recorded';
-const resultLabel = (attempt: ReportAttempt) => attempt.status !== 'completed' ? (attempt.status === 'in_progress' ? 'In progress' : attempt.status.replace(/_/g, ' '))
-  : attempt.percentage === null ? 'Awaiting review' : `${attempt.percentage}%`;
+const resultLabel = (attempt: ReportAttempt) => attempt.status !== 'completed'
+  ? (attempt.status === 'in_progress' || attempt.status === 'in-progress' ? 'In progress' : attempt.status.replace(/_/g, ' '))
+  : attempt.obtainedMarks === null || attempt.obtainedMarks === undefined
+    ? 'Awaiting grading'
+    : `${attempt.obtainedMarks} / ${attempt.maxMarks ?? 0} marks`;
 
 function Pagination({ page, pages, total, onChange, label }: { page: number; pages: number; total: number; onChange: (page: number) => void; label: string }) {
   return <nav aria-label={label} className="flex flex-wrap items-center justify-between gap-3 border-t border-ink-200 px-4 py-3 text-sm text-ink-600">
@@ -21,14 +24,14 @@ function Pagination({ page, pages, total, onChange, label }: { page: number; pag
 
 function AttemptsTable({ rows }: { rows: ReportAttempt[] }) {
   return <div className="overflow-x-auto"><table className="min-w-full text-left text-sm">
-    <thead className="bg-primary-50 text-ink-600"><tr>{['Student', 'Teacher', 'Course', 'Test', 'Submitted', 'Result'].map(label => <th key={label} scope="col" className="whitespace-nowrap px-4 py-3 font-semibold">{label}</th>)}</tr></thead>
+    <thead className="bg-primary-50 text-ink-600"><tr>{['Student', 'Teacher', 'Course', 'Test', 'Submitted', 'Marks'].map(label => <th key={label} scope="col" className="whitespace-nowrap px-4 py-3 font-semibold">{label}</th>)}</tr></thead>
     <tbody>{rows.map(row => <tr key={row.id} className="border-t border-ink-200 align-top">
       <td className="px-4 py-3"><p className="font-semibold text-ink-900">{row.studentName}</p><p className="text-xs text-ink-500">{row.studentEmail}</p></td>
       <td className="px-4 py-3"><p className="font-medium text-ink-900">{row.teacherName}</p><p className="text-xs text-ink-500">{row.teacherEmail}</p></td>
       <td className="px-4 py-3 text-ink-700">{row.courseTitle}</td>
       <td className="px-4 py-3"><p className="font-medium text-ink-900">{row.testTitle}</p><p className="text-xs text-ink-500">{row.testType}{row.topicTitle ? ` · ${row.topicTitle}` : ''}</p>{row.referenceIssues.length > 0 && <p className="mt-1 text-xs text-amber-700">{row.referenceIssues.join(', ')}</p>}</td>
       <td className="whitespace-nowrap px-4 py-3 text-ink-500">{row.completedAt ? dateLabel(row.completedAt) : 'Not submitted'}</td>
-      <td className="px-4 py-3"><p className="whitespace-nowrap font-semibold text-primary-700">{resultLabel(row)}</p>{row.percentage !== null && <p className="text-xs text-ink-500">{row.gradeSource === 'teacher' ? 'Teacher grade' : 'Automatic grade'}</p>}
+      <td className="px-4 py-3"><p className="whitespace-nowrap font-semibold text-primary-700">{resultLabel(row)}</p>{row.obtainedMarks !== null && row.obtainedMarks !== undefined && <p className="text-xs text-ink-500">{row.gradeSource === 'teacher' ? 'Teacher graded' : 'Topic quiz'}</p>}
         {row.status === 'completed' && row.referenceIssues.length === 0 && <Link to={`/quiz/results/${row.id}`} className="mt-1 inline-block font-semibold text-primary-700 underline">View result</Link>}</td>
     </tr>)}</tbody>
   </table></div>;
@@ -105,8 +108,8 @@ export default function AdminLearningActivityPage({ view }: { view: 'analytics' 
           <StatCard label="Teachers" value={data.summary.totalTeachers} color="primary" icon={<UserGroupIcon className="h-6 w-6" />} />
           <StatCard label="Enrolled Students" value={data.summary.totalStudents} color="primary" icon={<AcademicCapIcon className="h-6 w-6" />} />
           <StatCard label="Courses" value={data.summary.totalCourses} color="primary" icon={<ClipboardDocumentCheckIcon className="h-6 w-6" />} />
-          <StatCard label="Pass Rate" value={data.summary.passRate === null ? 'Pending' : `${data.summary.passRate}%`} color="primary" icon={<ChartBarIcon className="h-6 w-6" />} />
-        </div><p className="text-sm text-ink-500">{data.summary.totalTests} created tests · {data.summary.completedAttempts} completed attempts · Average score: {data.summary.averageScore === null ? 'Pending' : `${data.summary.averageScore}%`}{data.summary.pendingReviews > 0 ? ` · ${data.summary.pendingReviews} awaiting review` : ''}</p></>}
+          <StatCard label="Average Marks" value={data.summary.avgMarks != null && data.summary.avgMaxMarks != null ? `${data.summary.avgMarks} / ${data.summary.avgMaxMarks}` : 'Pending'} color="primary" icon={<ChartBarIcon className="h-6 w-6" />} />
+        </div><p className="text-sm text-ink-500">{data.summary.totalTests} created tests · {data.summary.completedAttempts} completed attempts · Graded: {data.summary.reviewedAttempts ?? 0}{data.summary.pendingReviews > 0 ? ` · ${data.summary.pendingReviews} awaiting grading` : ''}</p></>}
         <div className="grid gap-3 rounded-2xl border border-ink-200 bg-white p-4 md:grid-cols-3">
           <label className="text-sm font-semibold text-ink-700">Search<input aria-label="Search" className="input-field mt-1" placeholder="Student, teacher, course, or test" value={search} onChange={event => { setSearch(event.target.value); resetPages(); }} /></label>
           <label className="text-sm font-semibold text-ink-700">Teacher<select aria-label="Teacher" className="input-field mt-1" value={teacherId} onChange={event => chooseTeacher(event.target.value)}><option value="all">All teachers</option>{teachers.map(teacher => <option key={teacher.id} value={teacher.id}>{teacher.name}</option>)}</select></label>

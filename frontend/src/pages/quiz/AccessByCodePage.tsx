@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { FiKey, FiArrowRight, FiAlertCircle } from 'react-icons/fi';
 import api from '../../services/api';
 import toast from 'react-hot-toast';
+import { getErrorMessage } from '../../utils/errorMessage';
 
 const AccessByCodePage = () => {
   const navigate = useNavigate();
@@ -21,7 +22,9 @@ const AccessByCodePage = () => {
     e.preventDefault();
 
     if (code.length !== 8) {
-      setError('Please enter a valid 8-character code');
+      const msg = 'Please enter a valid 8-character exam code.';
+      setError(msg);
+      toast.error(msg);
       return;
     }
 
@@ -33,7 +36,7 @@ const AccessByCodePage = () => {
       setQuizDetails(response.data.data);
       toast.success('Exam found!');
     } catch (err: any) {
-      const message = err.response?.data?.error?.message || 'Invalid or expired code';
+      const message = getErrorMessage(err, 'Incorrect or expired exam code. Please check the code and try again.');
       setError(message);
       toast.error(message);
     } finally {
@@ -95,11 +98,11 @@ const AccessByCodePage = () => {
               </div>
 
               {error && (
-                <div className="rounded-md bg-red-50 p-4">
+                <div role="alert" className="rounded-md bg-red-50 border border-red-200 p-4">
                   <div className="flex">
-                    <FiAlertCircle className="h-5 w-5 text-red-400" />
+                    <FiAlertCircle className="h-5 w-5 text-red-500 flex-shrink-0" />
                     <div className="ml-3">
-                      <p className="text-sm text-red-700">{error}</p>
+                      <p className="text-sm font-medium text-red-700">{error}</p>
                     </div>
                   </div>
                 </div>
@@ -107,7 +110,7 @@ const AccessByCodePage = () => {
 
               <button
                 type="submit"
-                disabled={loading || code.length !== 8}
+                disabled={loading}
                 className="w-full flex justify-center items-center py-3 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-primary-700 hover:bg-primary-800 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {loading ? (

@@ -60,7 +60,7 @@ it('loads actual legacy monitoring rows when the write-retry event_id column is 
   setup({ legacyMonitoring: true });
   await expect(quizService.getTeacherSubmissions('teacher')).resolves.toMatchObject([
     { id: 'attempt', studentName: 'Student', teacherGrade: null, quizTitle: 'Original title', violationCount: 1,
-      violations: [{ type: 'tab_change', severity: 'medium' }], answers: [{ selectedAnswer: 0, isCorrect: true }] },
+      violations: [{ type: 'tab_change', severity: 'medium' }], answers: [{ selectedAnswer: 0, isCorrect: null }] },
   ]);
 });
 

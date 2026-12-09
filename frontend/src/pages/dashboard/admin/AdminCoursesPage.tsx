@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../../services/api';
 import toast from 'react-hot-toast';
+import { getErrorMessage } from '../../../utils/errorMessage';
 
 interface Organization { id: string; name: string }
 interface Teacher { id: string; name: string; email: string; organizationIds: string[] }
@@ -39,7 +40,7 @@ const AdminCoursesPage = () => {
       setTotal(data.pagination.total);
     } catch (err: any) {
       if (requestId !== requestRef.current) return;
-      setError(err.response?.data?.error?.message || err.message || 'Could not load courses.');
+      setError(getErrorMessage(err, 'Could not load courses.'));
     } finally {
       if (requestId === requestRef.current) setLoading(false);
     }
@@ -52,7 +53,7 @@ const AdminCoursesPage = () => {
       setOrganizations(data.data.organizations || []);
       setTeachers(data.data.teachers || []);
     } catch (err: any) {
-      setOptionsError(err.response?.data?.error?.message || 'Could not load institutions and teachers.');
+      setOptionsError(getErrorMessage(err, 'Could not load institutions and teachers.'));
     }
   };
 
@@ -78,7 +79,7 @@ const AdminCoursesPage = () => {
       setAssignment(null);
       await loadCourses();
     } catch (err: any) {
-      toast.error(err.response?.data?.error?.message || 'Could not assign the course.');
+      toast.error(getErrorMessage(err, 'Could not assign the course.'));
     } finally {
       setSaving(false);
     }

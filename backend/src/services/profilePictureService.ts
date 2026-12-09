@@ -26,12 +26,12 @@ ensureBucketExists().catch(console.error);
 
 export const profilePictureService = {
   validateFile(file: Express.Multer.File) {
-    if (!file) throw new Error('No file provided');
+    if (!file) throw Object.assign(new Error('No file provided.'), { statusCode: 400 });
     if (!ALLOWED_TYPES.includes(file.mimetype)) {
-      throw new Error('Invalid file type. Only JPG and PNG are allowed.');
+      throw Object.assign(new Error('Invalid file type. Only JPG and PNG images are allowed.'), { statusCode: 400 });
     }
     if (file.size > MAX_FILE_SIZE) {
-      throw new Error('File too large. Maximum size is 5MB.');
+      throw Object.assign(new Error('File is too large. Maximum size is 5MB.'), { statusCode: 400 });
     }
   },
 

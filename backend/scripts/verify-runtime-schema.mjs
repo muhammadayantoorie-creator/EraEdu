@@ -103,7 +103,7 @@ test('assigned course, enrollment, unpublished code exam, immutable attempt and 
     await db.query('UPDATE courses SET is_published=false WHERE id=$1', [course.id]);
     const questions = [
       { text: 'Fixture MCQ', questionType: 'multipleChoice', options: ['right','wrong'], correctAnswer: 0, timeLimit: 60, points: 5 },
-      { text: 'Fixture Short', questionType: 'shortAnswer', options: [], correctAnswer: -1, timeLimit: 90, points: 10 },
+      { text: 'Fixture Short', questionType: 'shortAnswer', options: [], correctAnswer: -1, answerText: 'expected', timeLimit: 90, points: 10 },
     ];
     await db.query(`INSERT INTO teacher_quizzes(id,teacher_id,course_id,title,questions,access_code,time_limit)
       VALUES ($1,$2,$3,'Original exam',$4,'1234',3)`, [id(20), id(2), course.id, JSON.stringify(questions)]);
@@ -114,16 +114,42 @@ test('assigned course, enrollment, unpublished code exam, immutable attempt and 
     assert.equal((await db.query('SELECT is_published FROM courses WHERE id=$1', [course.id])).rows[0].is_published, false);
     await db.query("UPDATE teacher_quizzes SET title='Edited exam',questions=$1 WHERE id=$2", [JSON.stringify([{ ...questions[0], correctAnswer: 1 }]), id(20)]);
     const questionId = `${id(20)}-q0`;
+    const shortQuestionId = `${id(20)}-q1`;
     await db.query("SELECT teacher_attempt_action($1,$2,'activate',$3)", [id(4), attempt.id, questionId]);
-    await db.query("SELECT teacher_attempt_action($1,$2,'answer',NULL,$3)", [id(4), attempt.id, JSON.stringify([{ questionId, selectedAnswer: 0 }])]);
+    await db.query("SELECT teacher_attempt_action($1,$2,'activate',$3)", [id(4), attempt.id, shortQuestionId]);
+    await db.query("SELECT teacher_attempt_action($1,$2,'answer',NULL,$3)", [id(4), attempt.id, JSON.stringify([
+      { questionId, selectedAnswer: 0 },
+      { questionId: shortQuestionId, selectedAnswer: 'expected' },
+    ])]);
     const completed = (await db.query("SELECT teacher_attempt_action($1,$2,'submit') AS result", [id(4), attempt.id])).rows[0].result;
-    assert.equal(completed.score, 5);
+    assert.equal(completed.score, 0);
     assert.equal(completed.max_score, 15);
     assert.equal(completed.total_questions, 2);
+    assert.equal(completed.answers[0].selectedAnswer, 0);
+    assert.equal(completed.answers[0].isCorrect, null);
+    assert.equal(completed.answers[1].selectedAnswer, 'expected');
+    assert.equal(completed.answers[1].isCorrect, null);
     assert.equal(completed.teacher_quiz_snapshot.title, 'Original exam');
+    await db.query('UPDATE quiz_attempts SET teacher_marks = 12.5, teacher_grade = 83 WHERE id = $1', [attempt.id]);
+    assert.equal(Number((await db.query('SELECT teacher_marks FROM quiz_attempts WHERE id=$1', [attempt.id])).rows[0].teacher_marks), 12.5);
+    // Expired in-progress attempts auto-submit without auto-grading via finalize_expired_teacher_attempts.
+    await db.query(`INSERT INTO teacher_quizzes(id,teacher_id,course_id,title,questions,access_code,time_limit)
+      VALUES ($1,$2,$3,'Expired exam',$4,'4321',1)`, [id(21), id(2), course.id, JSON.stringify(questions)]);
+    await db.query('UPDATE courses SET is_published=true WHERE id=$1', [course.id]);
+    const timedOut = (await db.query('SELECT start_teacher_attempt($1,$2) AS result', [id(4), id(21)])).rows[0].result;
+    await db.query("UPDATE quiz_attempts SET started_at = now() - interval '5 minutes' WHERE id = $1", [timedOut.id]);
+    const finalizedCount = (await db.query('SELECT finalize_expired_teacher_attempts(ARRAY[$1::uuid], NULL) AS n', [id(21)])).rows[0].n;
+    assert.equal(finalizedCount, 1);
+    const expiredRow = (await db.query('SELECT status, score, max_score, auto_submitted, submission_reason, answers FROM quiz_attempts WHERE id=$1', [timedOut.id])).rows[0];
+    assert.equal(expiredRow.status, 'completed');
+    assert.equal(expiredRow.score, 0);
+    assert.equal(expiredRow.max_score, 15);
+    assert.equal(expiredRow.auto_submitted, true);
+    assert.equal(expiredRow.submission_reason, 'time_expired');
+    assert.ok(expiredRow.answers.every(answer => answer.isCorrect === null));
     await db.query('SELECT admin_reassign_course($1,$2,$3,$4)', [id(1), course.id, id(3), id(10)]);
     assert.equal((await db.query('SELECT created_by FROM quiz_codes')).rows[0].created_by, id(3));
-    assert.equal((await db.query('SELECT score FROM quiz_attempts')).rows[0].score, 5);
+    assert.equal((await db.query('SELECT score FROM quiz_attempts WHERE id=$1', [attempt.id])).rows[0].score, 0);
     // Migration 035 enforces valid question points (1..1000) and keeps browser roles revoked.
     await db.query("INSERT INTO topics(id,title,course_id) VALUES ($1,'Fixture topic',$2)", [id(30), course.id]);
     await db.query("INSERT INTO questions(id,topic_id,content,question_type,points) VALUES ($1,$2,'Weighted bank question','shortAnswer',8)", [id(31), id(30)]);
@@ -133,6 +159,10 @@ test('assigned course, enrollment, unpublished code exam, immutable attempt and 
     await db.exec('RESET ROLE');
     assert.equal((await db.query("SELECT has_column_privilege('anon','public.questions','points','SELECT') AS access")).rows[0].access, false);
     assert.equal((await db.query("SELECT has_column_privilege('authenticated','public.questions','points','SELECT') AS access")).rows[0].access, false);
+    assert.equal((await db.query("SELECT has_column_privilege('anon','public.quiz_attempts','teacher_marks','SELECT') AS access")).rows[0].access, false);
+    assert.equal((await db.query("SELECT has_column_privilege('authenticated','public.quiz_attempts','teacher_marks','SELECT') AS access")).rows[0].access, false);
+    assert.equal((await db.query("SELECT has_function_privilege('anon','public.finalize_expired_teacher_attempts(uuid[],uuid)','EXECUTE') AS access")).rows[0].access, false);
+    assert.equal((await db.query("SELECT has_function_privilege('authenticated','public.finalize_expired_teacher_attempts(uuid[],uuid)','EXECUTE') AS access")).rows[0].access, false);
   } finally { await db.close(); }
 });
 

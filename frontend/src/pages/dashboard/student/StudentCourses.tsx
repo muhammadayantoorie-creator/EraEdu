@@ -6,6 +6,7 @@ import { CourseCard } from '../../../components/shared';
 import { Course } from '../../../types';
 import api from '../../../services/api';
 import toast from 'react-hot-toast';
+import { getErrorMessage } from '../../../utils/errorMessage';
 import {
   MagnifyingGlassIcon,
   AdjustmentsHorizontalIcon,
@@ -13,6 +14,7 @@ import {
   PlusIcon,
   XMarkIcon,
   AcademicCapIcon,
+  ExclamationCircleIcon,
 } from '@heroicons/react/24/outline';
 
 const StudentCourses = () => {
@@ -26,6 +28,7 @@ const StudentCourses = () => {
   const [showJoinModal, setShowJoinModal] = useState(false);
   const [courseCode, setCourseCode] = useState('');
   const [joining, setJoining] = useState(false);
+  const [joinError, setJoinError] = useState<string | null>(null);
 
   const refreshCourses = useCallback(() => fetchEnrolledCourses(true), [fetchEnrolledCourses]);
   useLiveRefresh(refreshCourses);
@@ -54,20 +57,35 @@ const StudentCourses = () => {
   const handleJoinCourse = async () => {
     const code = courseCode.trim().toUpperCase();
     if (!code) {
-      toast.error('Please enter a course code');
+      const msg = 'Please enter a 6-character course code.';
+      setJoinError(msg);
+      toast.error(msg);
+      return;
+    }
+    if (code.length < 6) {
+      const msg = 'Course code must be 6 characters long. Please check the code from your teacher.';
+      setJoinError(msg);
+      toast.error(msg);
       return;
     }
 
     setJoining(true);
+    setJoinError(null);
     try {
       const response = await api.post('/courses/join-by-code', { courseCode: code });
       const result = response.data.data;
-      toast.success(result.message || 'Enrolled successfully!');
+      if (result?.alreadyEnrolled) {
+        toast.success(result.message || 'You are already enrolled in this course.');
+      } else {
+        toast.success(result?.message || 'Enrolled successfully!');
+      }
       setShowJoinModal(false);
       setCourseCode('');
+      setJoinError(null);
       fetchEnrolledCourses();
     } catch (error: any) {
-      const message = error.response?.data?.message || error.response?.data?.error || 'Failed to join course';
+      const message = getErrorMessage(error, 'Incorrect course code. Please check the code and try again.');
+      setJoinError(message);
       toast.error(message);
     } finally {
       setJoining(false);
@@ -202,27 +220,36 @@ const StudentCourses = () => {
                 <input
                   type="text"
                   value={courseCode}
-                  onChange={(e) => setCourseCode(e.target.value.toUpperCase().slice(0, 6))}
+                  onChange={(e) => {
+                    setCourseCode(e.target.value.toUpperCase().slice(0, 6));
+                    if (joinError) setJoinError(null);
+                  }}
                   placeholder="e.g. AB3K7X"
                   maxLength={6}
                   className="w-full px-4 py-3 text-center text-2xl font-mono font-bold tracking-[0.3em] border-2 border-gray-300 rounded-xl focus:ring-2 focus:ring-primary-500 focus:border-primary-500 placeholder:text-gray-300 placeholder:tracking-[0.3em] placeholder:text-lg uppercase"
                   autoFocus
-                  onKeyDown={(e) => { if (e.key === 'Enter' && courseCode.length === 6) handleJoinCourse(); }}
+                  onKeyDown={(e) => { if (e.key === 'Enter') void handleJoinCourse(); }}
                 />
               </div>
+              {joinError && (
+                <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                  <ExclamationCircleIcon className="h-5 w-5 flex-shrink-0 text-red-500" />
+                  <span>{joinError}</span>
+                </div>
+              )}
             </div>
 
             {/* Modal footer */}
             <div className="px-6 py-4 bg-gray-50 border-t border-gray-100 flex justify-end gap-3">
               <button
-                onClick={() => { setShowJoinModal(false); setCourseCode(''); }}
+                onClick={() => { setShowJoinModal(false); setCourseCode(''); setJoinError(null); }}
                 className="px-4 py-2 text-sm font-medium text-gray-700 hover:text-gray-900"
               >
                 Cancel
               </button>
               <button
                 onClick={handleJoinCourse}
-                disabled={joining || courseCode.length < 6}
+                disabled={joining}
                 className="px-6 py-2 bg-primary-700 text-white rounded-lg font-medium text-sm hover:bg-primary-800 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 transition-colors"
               >
                 {joining ? (
