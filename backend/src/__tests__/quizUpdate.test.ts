@@ -27,7 +27,9 @@ function setup({ courseOwner = 'teacher', courseError = null as any, writeError 
   };
   const write = jest.fn(input => { values = input; return query; });
   const query: any = { update: write, eq: (key: string, value: string) => { filters[key] = value; return query; },
-    select: () => query, single: finish, maybeSingle: finish };
+    select: () => query, single: finish,
+    // The pre-edit read of the stored exam (timer settings are kept as created).
+    maybeSingle: async () => ({ data: filters.id === stored.id && filters.teacher_id === stored.teacher_id ? { ...stored } : null, error: null }) };
   mockFrom.mockImplementation(table => {
     if (table === 'teacher_quizzes') return query;
     if (table === 'courses') return { select: () => ({ eq: (_key: string, id: string) => ({
@@ -115,4 +117,18 @@ test.each([0, -2, 1001, 2.5])('rejects invalid per-question points (%s)', async 
     questions: [{ ...payload.questions[0], points: invalidPoints as any }],
   })).rejects.toMatchObject({ statusCode: 400 });
   expect(write).not.toHaveBeenCalled();
+});
+
+test('an edit can switch the timing mode and set the whole-exam time', async () => {
+  const { stored, write } = setup();
+  const result = await quizService.updateQuiz('exam', 'teacher', { ...payload, timeLimit: 45, timingMode: 'overall' } as any);
+  expect(write.mock.calls[0][0]).toMatchObject({ timing_mode: 'overall', time_limit: 45 });
+  expect(stored).toMatchObject({ timing_mode: 'overall', time_limit: 45 });
+  expect(result).toMatchObject({ timingMode: 'overall', timeLimit: 45 });
+});
+
+test('an older client that sends no timing mode keeps the stored mode', async () => {
+  const { write } = setup();
+  await quizService.updateQuiz('exam', 'teacher', payload);
+  expect(write.mock.calls[0][0]).not.toHaveProperty('timing_mode');
 });

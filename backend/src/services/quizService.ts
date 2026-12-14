@@ -43,6 +43,9 @@ interface QuizData {
   title: string;
   description?: string;
   timeLimit?: number;
+  // 'overall': one timer for the whole exam (timeLimit minutes) with free
+  // navigation. 'perQuestion' (default): each question has its own timer.
+  timingMode?: ExamTimingMode;
   scheduledStart?: string;
   courseId?: string;
   questions: QuizQuestion[];
@@ -50,6 +53,12 @@ interface QuizData {
   cameraMonitoring?: boolean;
   violationLimit?: number;
 }
+
+export type ExamTimingMode = 'perQuestion' | 'overall';
+// teacher_quizzes.timing_mode stores 'per_question' | 'overall'. Rows from
+// before migration 038 have no value and keep per-question timing.
+export const timingModeFromRow = (row: any): ExamTimingMode =>
+  row?.timing_mode === 'overall' ? 'overall' : 'perQuestion';
 
 function quizCreationId(teacherId: string, requestKey?: string): string | undefined {
   if (requestKey === undefined) return undefined;
@@ -85,7 +94,7 @@ async function createdQuizResponse(quiz: any) {
   const questions = Array.isArray(quiz.questions) ? quiz.questions : [];
   return {
     _id: quiz.id, title: quiz.title, description: quiz.description,
-    courseId: quiz.course_id, courseTitle, timeLimit: quiz.time_limit,
+    courseId: quiz.course_id, courseTitle, timeLimit: quiz.time_limit, timingMode: timingModeFromRow(quiz),
     totalMarks: totalQuestionPoints(questions),
     questions, accessCode: quiz.access_code,
     scheduledStart: quiz.scheduled_start, cameraMonitoring: quiz.camera_monitoring !== false,
@@ -110,6 +119,9 @@ function isMissingColumnError(err: any, column: string): boolean {
 }
 
 function requireExamSettingsSchema(error: any): void {
+  if (isMissingColumnError(error, 'timing_mode')) {
+    throw Object.assign(new Error('Whole-exam timing is not set up in the database yet. Apply backend/migrations/038_exam_timing_mode.sql before saving this exam.'), { statusCode: 503 });
+  }
   if (['camera_monitoring', 'course_id', 'violation_limit'].some(column => isMissingColumnError(error, column))) {
     throw Object.assign(new Error('Exam settings storage is unavailable. Apply backend/migrations/016_complete_teacher_quiz_schema.sql before saving this exam.'), { statusCode: 503 });
   }
@@ -501,6 +513,7 @@ type TeacherQuizSnapshot = {
   scheduled_start?: string | null;
   camera_monitoring?: boolean | null;
   violation_limit?: number | null;
+  timing_mode?: string | null;
   questions?: QuizQuestion[];
 };
 
@@ -608,6 +621,7 @@ function publicTeacherAttempt(attempt: any) {
       description: snapshot.description || '',
       courseId: snapshot.course_id || null,
       timeLimit: Number(snapshot.time_limit || 0),
+      timingMode: timingModeFromRow(snapshot),
       totalPoints: totalQuestionPoints(questions),
       cameraMonitoring: snapshot.camera_monitoring !== false,
       violationLimit: Number(snapshot.violation_limit || 3),
@@ -773,6 +787,9 @@ export async function finalizeExpiredTeacherAttempts(options: {
   }
 }
 const MAX_QUESTIONS = 200;
+// Per-question timer bounds (seconds), set by the teacher on each question.
+const MIN_QUESTION_SECONDS = 10;
+const MAX_QUESTION_SECONDS = 3600;
 const MAX_QUESTION_TEXT_LEN = 2000;
 const MAX_OPTION_LEN = 500;
 const MAX_OPTIONS = 10;
@@ -870,6 +887,12 @@ function validateQuizPayload(data: QuizData) {
       throw err('Time limit must be between 1 and 600 minutes');
     }
   }
+  if (data.timingMode !== undefined && data.timingMode !== null && data.timingMode !== 'perQuestion' && data.timingMode !== 'overall') {
+    throw err('Timer mode must be perQuestion or overall');
+  }
+  if (data.timingMode === 'overall' && (typeof data.timeLimit !== 'number' || !Number.isInteger(data.timeLimit))) {
+    throw err('Set the whole-exam time limit in whole minutes (1 to 600)');
+  }
   if (data.violationLimit !== undefined && (!Number.isInteger(data.violationLimit) || data.violationLimit < 1 || data.violationLimit > 100)) {
     throw err('Violation limit must be a whole number between 1 and 100');
   }
@@ -888,6 +911,11 @@ function validateQuizPayload(data: QuizData) {
     }
     if (q.questionType !== undefined && q.questionType !== 'multipleChoice' && q.questionType !== 'shortAnswer') {
       throw err(`Question ${i + 1}: questionType must be multipleChoice or shortAnswer`);
+    }
+    if (q.timeLimit !== undefined && q.timeLimit !== null) {
+      if (typeof q.timeLimit !== 'number' || !Number.isInteger(q.timeLimit) || q.timeLimit < MIN_QUESTION_SECONDS || q.timeLimit > MAX_QUESTION_SECONDS) {
+        throw err(`Question ${i + 1}: time must be between ${MIN_QUESTION_SECONDS} seconds and ${MAX_QUESTION_SECONDS / 60} minutes`);
+      }
     }
     if (q.points !== undefined && q.points !== null) {
       if (typeof q.points !== 'number' || !Number.isInteger(q.points) || q.points < MIN_QUESTION_POINTS || q.points > MAX_QUESTION_POINTS) {
@@ -1051,6 +1079,9 @@ export const quizService = {
       description: data.description || '',
       course_id: data.courseId,
       time_limit: data.timeLimit,
+      // Only written when chosen, so exams still save on a database without
+      // migration 038 unless the teacher actually asks for whole-exam timing.
+      ...(data.timingMode === 'overall' ? { timing_mode: 'overall' } : {}),
       questions,
       access_code: accessCode,
       scheduled_start: data.scheduledStart || null,
@@ -1121,6 +1152,7 @@ export const quizService = {
         courseId: q.course_id,
         courseTitle: q.course_id ? (courseMap.get(q.course_id) || 'Unknown Course') : 'General',
         timeLimit: q.time_limit,
+        timingMode: timingModeFromRow(q),
         totalMarks: totalQuestionPoints(questions),
         questions,
         accessCode: q.access_code,
@@ -1133,6 +1165,8 @@ export const quizService = {
   },
 
   async updateQuiz(quizId: string, teacherId: string, data: QuizData) {
+    // Timing can be changed on edit. Attempts already started are unaffected:
+    // each attempt runs from the immutable snapshot taken when it started.
     validateQuizPayload(data);
     // Older clients may omit the course; keep it unchanged in that case.
     // An explicit selection must belong to the authenticated teacher, just
@@ -1156,6 +1190,10 @@ export const quizService = {
       description: data.description || '',
       ...(data.courseId !== undefined ? { course_id: data.courseId } : {}),
       time_limit: data.timeLimit,
+      // Older clients send no mode; their edit keeps the stored mode.
+      ...(data.timingMode === 'overall' || data.timingMode === 'perQuestion'
+        ? { timing_mode: data.timingMode === 'overall' ? 'overall' : 'per_question' }
+        : {}),
       // Preserve a newly selected date/time and allow a teacher to clear an
       // existing schedule by submitting null from the edit form.
       scheduled_start: data.scheduledStart || null,
@@ -1169,13 +1207,14 @@ export const quizService = {
       ? { ...withCamera, violation_limit: data.violationLimit }
       : withCamera;
 
-    const updateResult = await supabase
+    const runUpdate = (values: any) => supabase
       .from('teacher_quizzes')
-      .update(withSecuritySettings)
+      .update(values)
       .eq('id', quizId)
       .eq('teacher_id', teacherId)
       .select()
       .single();
+    const updateResult = await runUpdate(withSecuritySettings);
 
     requireExamSettingsSchema(updateResult.error);
 

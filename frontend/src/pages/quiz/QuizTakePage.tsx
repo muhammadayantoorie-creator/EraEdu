@@ -29,6 +29,9 @@ interface QuizData {
     title: string;
     description: string;
     timeLimit: number;
+    // 'overall': every question shares the exam deadline (one countdown,
+    // free navigation). Otherwise each question has its own timer.
+    timingMode?: 'perQuestion' | 'overall';
     totalPoints?: number;
     cameraMonitoring?: boolean;
     violationLimit?: number;
@@ -739,6 +742,11 @@ const QuizTakePage = () => {
     // Flush a typed short response if possible, but a server deadline remains
     // authoritative and an unanswered short answer must never prevent timeout.
     await flushShortAnswer(index);
+    if (data.quiz.timingMode === 'overall') {
+      toast.error('Exam time is up. Submitting your saved answers for teacher grading...', { duration: 3000 });
+      await handleSubmitQuiz(true);
+      return;
+    }
     if (index === data.quiz.questions.length - 1) {
       toast.error('Time is up for the last question. Submitting exam for teacher grading...', { duration: 3000 });
       await handleSubmitQuiz(true);
@@ -907,7 +915,9 @@ const QuizTakePage = () => {
               timeLeft < 10 ? 'bg-red-100 text-red-700 animate-pulse' : 'bg-primary-100 text-primary-700'
             }`}>
               <ClockIcon className="h-5 w-5" />
+              <span className="sr-only">{quizData.quiz.timingMode === 'overall' ? 'Exam time left' : 'Question time left'}</span>
               <span className="font-mono font-bold text-lg">{formatTime(timeLeft)}</span>
+              <span className="text-xs font-medium">{quizData.quiz.timingMode === 'overall' ? 'exam' : 'question'}</span>
             </div>
           </div>
 

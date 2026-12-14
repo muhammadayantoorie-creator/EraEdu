@@ -22,11 +22,19 @@ interface QuestionAssessmentDraft {
   questions: ExamQuestionDraft[];
 }
 
+export type ExamTimingMode = 'perQuestion' | 'overall';
+export const MAX_EXAM_MINUTES = 600;
+export const MIN_QUESTION_SECONDS = 10;
+export const MAX_QUESTION_SECONDS = 3600;
+
 export interface ExamAssessmentDraft {
   title: string;
   description: string;
   courseId: string;
   scheduledStart: string | null;
+  // 'overall': one timer of overallMinutes for the whole exam.
+  timingMode?: ExamTimingMode;
+  overallMinutes?: number;
   cameraMonitoring: boolean;
   violationLimit: number;
   questions: ExamQuestionDraft[];
@@ -105,7 +113,11 @@ function normalizeManualQuestion(
     throw new Error(`Question ${index + 1}: points must be a whole number between ${MIN_QUESTION_POINTS} and ${MAX_QUESTION_POINTS}`);
   }
 
-  const timeLimit = Number.isFinite(question.timeLimit) && question.timeLimit > 0 ? question.timeLimit : 60;
+  // An empty or zero time means the default 60 seconds, as before.
+  const timeLimit = !question.timeLimit ? 60 : question.timeLimit;
+  if (!Number.isInteger(timeLimit) || timeLimit < MIN_QUESTION_SECONDS || timeLimit > MAX_QUESTION_SECONDS) {
+    throw new Error(`Question ${index + 1}: time must be between ${MIN_QUESTION_SECONDS} seconds and ${MAX_QUESTION_SECONDS / 60} minutes`);
+  }
 
   if (questionType === 'shortAnswer') {
     return {
@@ -159,13 +171,28 @@ export function buildExamPayload(
   const questions = draft.questions.map((question, index) => normalizeManualQuestion(question, index, 'multipleChoice'));
   const totalSeconds = [...questions, ...selectedQuestions]
     .reduce((sum, question) => sum + (question.timeLimit || 60), 0);
+  const timingMode: ExamTimingMode = draft.timingMode === 'overall' ? 'overall' : 'perQuestion';
+  if (timingMode === 'overall') {
+    const minutes = draft.overallMinutes;
+    if (!minutes) {
+      throw new Error('Set the whole-exam time before saving');
+    }
+    if (typeof minutes !== 'number' || !Number.isInteger(minutes) || minutes < 1 || minutes > MAX_EXAM_MINUTES) {
+      throw new Error(`Whole-exam time must be between 1 minute and ${MAX_EXAM_MINUTES / 60} hours`);
+    }
+  } else if (Math.ceil(totalSeconds / 60) > MAX_EXAM_MINUTES) {
+    throw new Error(`The question timers add up to more than ${MAX_EXAM_MINUTES / 60} hours. Shorten some questions or use a whole-exam timer.`);
+  }
 
   return {
     title: draft.title.trim(),
     description: draft.description || '',
     courseId: draft.courseId,
     scheduledStart: draft.scheduledStart,
-    timeLimit: Math.max(1, Math.ceil(totalSeconds / 60)),
+    timingMode,
+    timeLimit: timingMode === 'overall'
+      ? draft.overallMinutes as number
+      : Math.max(1, Math.ceil(totalSeconds / 60)),
     cameraMonitoring: draft.cameraMonitoring,
     violationLimit: draft.violationLimit,
     ...(isEditing ? {} : { bankQuestionIds: [...activeBankIds] }),

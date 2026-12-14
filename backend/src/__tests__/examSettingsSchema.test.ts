@@ -14,7 +14,8 @@ function setup(error: any = null) {
   const write = jest.fn((input: any) => { saved = Array.isArray(input) ? input[0] : input; return query; });
   const eq = jest.fn(() => query);
   const query: any = { insert: write, update: write, select: () => query, eq,
-    single: async () => ({ data: error ? null : { id: 'exam', ...saved }, error }) };
+    single: async () => ({ data: error ? null : { id: 'exam', ...saved }, error }),
+    maybeSingle: async () => ({ data: { id: 'exam', teacher_id: 'teacher', time_limit: 3 }, error: null }) };
   mockFrom.mockImplementation(table => {
     if (table === 'teacher_quizzes') return query;
     if (table === 'courses') return { select: () => ({ eq: () => ({ single: async () => ({ data: { id: 'course', created_by: 'teacher', title: 'Course' }, error: null }) }) }) };
