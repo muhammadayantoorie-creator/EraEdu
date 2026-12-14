@@ -81,6 +81,15 @@ interface QuestionItem {
   answerText?: string;
 }
 
+// "1 h 30 min", "1 min 30 sec", "45 sec" — for read-only timer displays.
+const formatDuration = (totalSeconds: number) => {
+  const safe = Math.max(0, Math.floor(totalSeconds || 0));
+  const h = Math.floor(safe / 3600);
+  const m = Math.floor((safe % 3600) / 60);
+  const sec = safe % 60;
+  return [h ? `${h} h` : '', m ? `${m} min` : '', sec ? `${sec} sec` : ''].filter(Boolean).join(' ') || '0 sec';
+};
+
 const emptySchedule = {
   scheduledDate: '',
   scheduledHour: '12',
@@ -644,6 +653,7 @@ const TeacherQuizzes = () => {
           questionCount: quizPendingOpen.questions?.length || 0,
           totalMarks: quizPendingOpen.totalMarks ?? calculateTotalPoints(quizPendingOpen.questions || []),
           timeLimit: quizPendingOpen.timeLimit,
+          timingMode: quizPendingOpen.timingMode,
           passingPercentage: quizPendingOpen.passingPercentage,
           attemptsAllowed: quizPendingOpen.attemptsAllowed,
           startTime: quizPendingOpen.scheduledStart,
@@ -705,6 +715,14 @@ const TeacherQuizzes = () => {
                     </div>
                     <div>
                       <span id="exam-timer-label" className="block text-sm font-medium text-gray-700 mb-1">Exam Timer</span>
+                      {editingQuiz ? (
+                        <div className="w-full px-3 py-2 border border-gray-200 bg-gray-50 text-gray-600 rounded-lg text-sm">
+                          {formData.timingMode === 'overall'
+                            ? `Whole exam: ${formatDuration(formData.overallMinutes * 60)}`
+                            : `Per question: ${formData.timeLimit} ${formData.timeLimit === 1 ? 'minute' : 'minutes'} in total`}
+                          <span className="block text-xs text-gray-500 mt-0.5">Timer settings are set when the exam is created and cannot be changed.</span>
+                        </div>
+                      ) : (<>
                       <div role="radiogroup" aria-labelledby="exam-timer-label" className="flex flex-wrap gap-2">
                         {([
                           ['perQuestion', 'Per question'],
@@ -743,7 +761,7 @@ const TeacherQuizzes = () => {
                       ) : (
                         <div className="mt-2 space-y-2">
                           <p className="text-xs text-gray-500">
-                            Each question has its own timer (set it on each question below, {MIN_QUESTION_SECONDS} sec to {MAX_QUESTION_SECONDS / 60} min). Total: {formData.timeLimit} minutes.
+                            Each question has its own timer (set it on each question below, {MIN_QUESTION_SECONDS} sec to {MAX_QUESTION_SECONDS / 60} min). Total: {formData.timeLimit} {formData.timeLimit === 1 ? 'minute' : 'minutes'}.
                           </p>
                           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2">
                             <DurationInput
@@ -765,6 +783,7 @@ const TeacherQuizzes = () => {
                           </div>
                         </div>
                       )}
+                      </>)}
                     </div>
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-1">Total Points</label>
@@ -968,7 +987,13 @@ const TeacherQuizzes = () => {
                             </div>
 
                             {/* Time Section (per-question timer only) */}
-                            {formData.timingMode !== 'overall' && (
+                            {formData.timingMode !== 'overall' && editingQuiz && (
+                              <div className="flex items-center gap-1.5 bg-gray-50 px-2 py-1 border border-gray-200 rounded-lg text-sm text-gray-600" title="Timer settings cannot be changed after the exam is created">
+                                <ClockIcon className="h-4 w-4 text-gray-400" aria-hidden="true" />
+                                {formatDuration(question.timeLimit)}
+                              </div>
+                            )}
+                            {formData.timingMode !== 'overall' && !editingQuiz && (
                               <div className="flex items-center gap-1.5 bg-white px-2 py-1 border border-gray-300 rounded-lg">
                                 <ClockIcon className="h-4 w-4 text-gray-400" aria-hidden="true" />
                                 <DurationInput

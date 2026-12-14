@@ -20,6 +20,7 @@ export interface QuizOpeningDetails {
   questionCount: number;
   totalMarks?: number;
   timeLimit?: number;
+  timingMode?: 'perQuestion' | 'overall';
   passingPercentage?: number;
   attemptsAllowed?: number;
   startTime?: string;
@@ -140,8 +141,10 @@ const QuizOpeningConfirmationModal = ({ isOpen, quiz, onClose, onEdit, onOpen }:
     ['Section', quiz.section || 'Not configured'],
     ['Number of questions', String(quiz.questionCount)],
     ['Total marks', quiz.totalMarks === undefined ? 'Not configured' : String(quiz.totalMarks)],
-    ['Time limit', quiz.timeLimit ? `${quiz.timeLimit} minutes` : 'Not configured'],
-    ['Grading mode', 'Manual (Teacher Graded per Question)'],
+    ['Time limit', quiz.timeLimit
+      ? `${quiz.timeLimit} ${quiz.timeLimit === 1 ? 'minute' : 'minutes'} (${quiz.timingMode === 'overall' ? 'whole exam' : 'per-question timers'})`
+      : 'Not configured'],
+    ['Grading mode', 'MCQs auto-graded for teacher review; short questions marked by the teacher'],
     ['Attempts allowed', quiz.attemptsAllowed === undefined ? 'Not configured' : String(quiz.attemptsAllowed)],
     ['Violation limit', quiz.violationLimit === undefined ? '3 violations' : `${quiz.violationLimit} violations`],
     ['Shuffle questions', boolLabel(quiz.shuffleQuestions)],

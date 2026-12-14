@@ -1165,7 +1165,18 @@ export const quizService = {
   },
 
   async updateQuiz(quizId: string, teacherId: string, data: QuizData) {
-    validateQuizPayload(data);
+    // Timer settings are chosen only when an exam is created. An edit never
+    // changes the timer mode, and a whole-exam time stays as created.
+    validateQuizPayload({ ...data, timingMode: undefined });
+    const { data: existingQuiz, error: existingError } = await supabase.from('teacher_quizzes')
+      .select('*').eq('id', quizId).eq('teacher_id', teacherId).maybeSingle();
+    if (existingError) {
+      throw Object.assign(new Error('Unable to load this exam. Please retry.'), { statusCode: 503 });
+    }
+    if (!existingQuiz) {
+      throw Object.assign(new Error('Exam not found or no longer assigned to you. Refresh your exams and try again.'), { statusCode: 404 });
+    }
+    const keepsWholeExamTime = timingModeFromRow(existingQuiz) === 'overall';
     // Older clients may omit the course; keep it unchanged in that case.
     // An explicit selection must belong to the authenticated teacher, just
     // as on create. Migration 024 also checks ownership inside the write,
@@ -1187,10 +1198,7 @@ export const quizService = {
       title: data.title,
       description: data.description || '',
       ...(data.courseId !== undefined ? { course_id: data.courseId } : {}),
-      time_limit: data.timeLimit,
-      ...(data.timingMode === 'overall' || data.timingMode === 'perQuestion'
-        ? { timing_mode: data.timingMode === 'overall' ? 'overall' : 'per_question' }
-        : {}),
+      time_limit: keepsWholeExamTime ? existingQuiz.time_limit : data.timeLimit,
       // Preserve a newly selected date/time and allow a teacher to clear an
       // existing schedule by submitting null from the edit form.
       scheduled_start: data.scheduledStart || null,
@@ -1211,13 +1219,7 @@ export const quizService = {
       .eq('teacher_id', teacherId)
       .select()
       .single();
-    let updateResult = await runUpdate(withSecuritySettings);
-    // Before migration 038 the column is absent. A per-question save is the
-    // existing behaviour, so it must keep working without the new column.
-    if (isMissingColumnError(updateResult.error, 'timing_mode') && data.timingMode !== 'overall') {
-      const { timing_mode: _ignored, ...withoutTimingMode } = withSecuritySettings;
-      updateResult = await runUpdate(withoutTimingMode);
-    }
+    const updateResult = await runUpdate(withSecuritySettings);
 
     requireExamSettingsSchema(updateResult.error);
 
