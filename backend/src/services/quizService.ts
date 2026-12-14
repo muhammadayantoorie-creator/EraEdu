@@ -183,6 +183,21 @@ export function isShortAnswerQuizQuestion(question: Partial<QuizQuestion> | null
   return question.questionType === 'shortAnswer' || !Array.isArray(question.options) || question.options.length === 0;
 }
 
+// Teacher-only suggestion for a multiple-choice answer: full points for the
+// key option, otherwise 0. It is never stored as a grade and never sent to a
+// student; the teacher must review and save it like any other mark. Short
+// answers are never auto-graded (always null).
+export function autoGradeMcqPoints(
+  question: Partial<QuizQuestion> | null | undefined,
+  answer: Pick<SavedAttemptAnswer, 'selectedAnswer'> | null | undefined,
+): number | null {
+  if (!question || isShortAnswerQuizQuestion(question)) return null;
+  const key = question.correctAnswer;
+  if (typeof key !== 'number' || !Number.isInteger(key) || key < 0) return null;
+  const selected = answer?.selectedAnswer;
+  return typeof selected === 'number' && selected === key ? questionPoints(question.points) : 0;
+}
+
 export interface AttemptScoringSummary {
   totalQuestions: number;
   mcqCount: number;
@@ -504,6 +519,12 @@ function teacherAttemptError(error: any): never {
   }
   if (message === 'Exam has expired') {
     throw Object.assign(new Error('This exam has expired and is no longer accepting submissions.'), { statusCode: 409 });
+  }
+  if (message === 'Course is not published') {
+    throw Object.assign(new Error('This exam\'s course is not published yet, so the exam cannot be started. Ask your teacher to publish the course, then retry the exam code.'), { statusCode: 403 });
+  }
+  if (message === 'Each question can only be answered once') {
+    throw Object.assign(new Error('This question has already been answered. Reload the exam to continue.'), { statusCode: 409 });
   }
   if (message === 'Exam has no questions') {
     throw Object.assign(new Error('This exam has no questions yet. Please contact your teacher.'), { statusCode: 400 });
@@ -1544,7 +1565,17 @@ export const quizService = {
         completedAt: attempt.completed_at,
         teacherGrade: attempt.teacher_grade,
         teacherFeedback: attempt.teacher_feedback,
-        answers: reviewAnswers,
+        // Teacher-only: MCQ auto-grade suggestions for review. Short answers
+        // carry no suggestion and must be marked manually.
+        answers: reviewAnswers.map((answer) => {
+          try {
+            const question = questions[questionIndexFromId(answer.questionId, String(reviewQuiz?.id || attempt.quiz_id))];
+            const autoGradedPoints = autoGradeMcqPoints(question, answer);
+            return autoGradedPoints === null ? answer : { ...answer, autoGradedPoints };
+          } catch {
+            return answer;
+          }
+        }),
         quizQuestions: questions,
         violations: normalizedViolations,
         violationCount: normalizedViolations.length,

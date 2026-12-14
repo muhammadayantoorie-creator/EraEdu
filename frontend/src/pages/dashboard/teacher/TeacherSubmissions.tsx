@@ -58,15 +58,15 @@ const roundMarks = (value: number): number => Math.round(value * 100) / 100;
 
 const autoSubmittedReasonText = (reason?: string, violationLimit?: number): string => {
   if (reason === 'time_expired') {
-    return 'This exam was automatically submitted when the student’s time expired. No questions were auto-graded — review the saved answers below and assign marks manually.';
+    return 'This exam was automatically submitted when the student’s time expired. MCQ marks are pre-filled from the answer key for your review; short questions must be marked manually.';
   }
   if (reason === 'excessive_violations') {
     const limitLabel = typeof violationLimit === 'number' && violationLimit > 0
       ? ` (${violationLimit} violation${violationLimit === 1 ? '' : 's'})`
       : '';
-    return `This exam was automatically submitted after reaching the violation limit${limitLabel}. No questions were auto-graded — review the saved answers below and assign marks manually.`;
+    return `This exam was automatically submitted after reaching the violation limit${limitLabel}. MCQ marks are pre-filled from the answer key for your review; short questions must be marked manually.`;
   }
-  return 'This exam was automatically submitted by the system. No questions were auto-graded — review the saved answers below and assign marks manually.';
+  return 'This exam was automatically submitted by the system. MCQ marks are pre-filled from the answer key for your review; short questions must be marked manually.';
 };
 
 interface SubmissionAnswer {
@@ -75,6 +75,8 @@ interface SubmissionAnswer {
   isCorrect: boolean | null;
   questionType?: 'multipleChoice' | 'shortAnswer';
   awardedPoints?: number | null;
+  // Teacher-only MCQ auto-grade suggestion. Never a released grade.
+  autoGradedPoints?: number | null;
   manuallyGraded?: boolean;
 }
 
@@ -248,11 +250,15 @@ const TeacherSubmissions = () => {
     setReviewError(null);
     setReviewLoading(true);
 
-    // Pre-populate ONLY previously saved teacher-assigned marks (never auto-graded marks).
+    // Saved teacher marks win. Otherwise MCQs are pre-filled with their
+    // auto-grade for the teacher to review; short questions stay blank and are
+    // always marked manually. Nothing reaches the student until Save.
     const initialMarks: Record<string, string> = {};
     for (const ans of submission.answers || []) {
       if (typeof ans.awardedPoints === 'number' && Number.isFinite(ans.awardedPoints)) {
         initialMarks[ans.questionId] = String(ans.awardedPoints);
+      } else if (ans.questionType !== 'shortAnswer' && typeof ans.autoGradedPoints === 'number' && Number.isFinite(ans.autoGradedPoints)) {
+        initialMarks[ans.questionId] = String(ans.autoGradedPoints);
       }
     }
     setQuestionMarks(initialMarks);
@@ -678,6 +684,10 @@ const TeacherSubmissions = () => {
                       const rawManualMark = questionMarks[qKey] ?? '';
                       const parsedManualMark = rawManualMark.trim() !== '' ? Number(rawManualMark) : null;
                       const hasValidManualMark = parsedManualMark !== null && Number.isFinite(parsedManualMark) && parsedManualMark >= 0 && parsedManualMark <= pts;
+                      const autoGraded = !isShortAnswer && typeof answer?.autoGradedPoints === 'number' ? answer.autoGradedPoints : null;
+                      const isUnsavedAutoGrade = autoGraded !== null
+                        && !(typeof answer?.awardedPoints === 'number' && Number.isFinite(answer.awardedPoints))
+                        && parsedManualMark === autoGraded;
 
                       return (
                         <div key={qIndex} className="border border-gray-200 rounded-lg p-4">
@@ -708,6 +718,14 @@ const TeacherSubmissions = () => {
                                       ? `Assigned: ${parsedManualMark} / ${pts} ${pts === 1 ? 'mark' : 'marks'}`
                                       : `Pending (${pts} ${pts === 1 ? 'mark' : 'marks'})`}
                                   </span>
+                                  {isUnsavedAutoGrade && (
+                                    <span
+                                      className="inline-flex items-center rounded-full bg-blue-100 px-2 py-0.5 text-xs font-medium text-blue-800"
+                                      title="Auto-graded from the answer key. Review and change if needed, then save."
+                                    >
+                                      Auto-graded – review
+                                    </span>
+                                  )}
                                 </div>
                               </div>
 
@@ -764,7 +782,7 @@ const TeacherSubmissions = () => {
                                 </div>
                               )}
 
-                              {/* Manual Per-Question Marks Input (for BOTH MCQs and Short Questions) */}
+                              {/* Per-question marks: MCQs pre-filled by auto-grade for review, short questions manual */}
                               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/50 px-3 py-2">
                                 <label htmlFor={`question-mark-${qIndex}`} className="text-xs font-semibold text-gray-700">
                                   Marks Awarded (0 – {pts}):
