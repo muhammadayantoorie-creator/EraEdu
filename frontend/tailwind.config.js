@@ -60,12 +60,18 @@ export default {
         },
       },
       fontFamily: {
-        sans: ['"Plus Jakarta Sans"', 'Satoshi', 'system-ui', 'sans-serif'],
-        display: ['"Clash Display"', '"Plus Jakarta Sans"', 'sans-serif'],
+        // One typeface everywhere: Inter (400/500/600/700), with system fallbacks.
+        sans: ['Inter', 'system-ui', '-apple-system', '"Segoe UI"', 'Roboto', '"Helvetica Neue"', 'Arial', 'sans-serif'],
+        display: ['Inter', 'system-ui', '-apple-system', '"Segoe UI"', 'Roboto', '"Helvetica Neue"', 'Arial', 'sans-serif'],
         mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
       },
+      // Only 400–700 are loaded; extra-bold text renders at bold.
+      fontWeight: {
+        extrabold: '700',
+      },
       letterSpacing: {
-        tightest: '-0.05em',
+        // -0.05em made Inter headings collide; keep them tight but legible.
+        tightest: '-0.035em',
         eyebrow: '0.22em',
       },
       transitionTimingFunction: {

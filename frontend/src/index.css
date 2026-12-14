@@ -16,14 +16,22 @@
   }
   body {
     @apply bg-ink-50 text-ink-900 font-sans antialiased;
-    font-feature-settings: "ss01", "ss02", "cv11";
+    /* Inter: disambiguated I / l / 1 and 0 / O for exam and code text. */
+    font-feature-settings: "ss02", "cv05";
   }
   ::selection {
     background: rgba(16, 185, 129, 0.25);
     color: #022C1F;
   }
   h1, h2, h3, h4 {
-    @apply font-display tracking-tightest;
+    @apply font-display tracking-tight;
+  }
+  /* Exam question text: normal spacing and a relaxed line height for long
+     reading sessions. Only font properties change. */
+  .era-assessment h2.text-xl,
+  .era-assessment h3.text-lg {
+    letter-spacing: normal;
+    line-height: 1.6;
   }
 }
 
