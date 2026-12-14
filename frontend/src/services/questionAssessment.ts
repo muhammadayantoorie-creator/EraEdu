@@ -22,11 +22,17 @@ interface QuestionAssessmentDraft {
   questions: ExamQuestionDraft[];
 }
 
+export type ExamTimingMode = 'perQuestion' | 'overall';
+export const MAX_EXAM_MINUTES = 600;
+
 export interface ExamAssessmentDraft {
   title: string;
   description: string;
   courseId: string;
   scheduledStart: string | null;
+  // 'overall': one timer of overallMinutes for the whole exam.
+  timingMode?: ExamTimingMode;
+  overallMinutes?: number;
   cameraMonitoring: boolean;
   violationLimit: number;
   questions: ExamQuestionDraft[];
@@ -159,13 +165,23 @@ export function buildExamPayload(
   const questions = draft.questions.map((question, index) => normalizeManualQuestion(question, index, 'multipleChoice'));
   const totalSeconds = [...questions, ...selectedQuestions]
     .reduce((sum, question) => sum + (question.timeLimit || 60), 0);
+  const timingMode: ExamTimingMode = draft.timingMode === 'overall' ? 'overall' : 'perQuestion';
+  if (timingMode === 'overall') {
+    const minutes = draft.overallMinutes;
+    if (typeof minutes !== 'number' || !Number.isInteger(minutes) || minutes < 1 || minutes > MAX_EXAM_MINUTES) {
+      throw new Error(`Whole-exam time must be a whole number of minutes from 1 to ${MAX_EXAM_MINUTES}`);
+    }
+  }
 
   return {
     title: draft.title.trim(),
     description: draft.description || '',
     courseId: draft.courseId,
     scheduledStart: draft.scheduledStart,
-    timeLimit: Math.max(1, Math.ceil(totalSeconds / 60)),
+    timingMode,
+    timeLimit: timingMode === 'overall'
+      ? draft.overallMinutes as number
+      : Math.max(1, Math.ceil(totalSeconds / 60)),
     cameraMonitoring: draft.cameraMonitoring,
     violationLimit: draft.violationLimit,
     ...(isEditing ? {} : { bankQuestionIds: [...activeBankIds] }),
