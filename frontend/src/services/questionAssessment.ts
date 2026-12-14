@@ -113,7 +113,8 @@ function normalizeManualQuestion(
     throw new Error(`Question ${index + 1}: points must be a whole number between ${MIN_QUESTION_POINTS} and ${MAX_QUESTION_POINTS}`);
   }
 
-  const timeLimit = question.timeLimit === undefined || question.timeLimit === null ? 60 : question.timeLimit;
+  // An empty or zero time means the default 60 seconds, as before.
+  const timeLimit = !question.timeLimit ? 60 : question.timeLimit;
   if (!Number.isInteger(timeLimit) || timeLimit < MIN_QUESTION_SECONDS || timeLimit > MAX_QUESTION_SECONDS) {
     throw new Error(`Question ${index + 1}: time must be between ${MIN_QUESTION_SECONDS} seconds and ${MAX_QUESTION_SECONDS / 60} minutes`);
   }
