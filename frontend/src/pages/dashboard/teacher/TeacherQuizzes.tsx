@@ -181,7 +181,7 @@ const TeacherQuizzes = () => {
     courseId: '',
     timeLimit: 0,
     timingMode: 'perQuestion' as ExamTimingMode,
-    overallMinutes: 30,
+    overallMinutes: 0,
     ...emptySchedule,
     cameraMonitoring: true,
     violationLimit: 3,
@@ -311,7 +311,7 @@ const TeacherQuizzes = () => {
         courseId: quiz.courseId || '',
         timeLimit: quiz.timeLimit || 0,
         timingMode: quiz.timingMode === 'overall' ? 'overall' : 'perQuestion',
-        overallMinutes: quiz.timingMode === 'overall' && quiz.timeLimit ? quiz.timeLimit : 30,
+        overallMinutes: quiz.timingMode === 'overall' && quiz.timeLimit ? quiz.timeLimit : 0,
         ...scheduleToFields(quiz.scheduledStart),
         cameraMonitoring: quiz.cameraMonitoring !== false,
         violationLimit: quiz.violationLimit ?? 3,
@@ -327,7 +327,7 @@ const TeacherQuizzes = () => {
         courseId: '',
         timeLimit: 0,
         timingMode: 'perQuestion',
-        overallMinutes: 30,
+        overallMinutes: 0,
         ...emptySchedule,
         cameraMonitoring: true,
         violationLimit: 3,
@@ -540,7 +540,7 @@ const TeacherQuizzes = () => {
       key: 'timeLimit' as keyof Quiz,
       header: 'Time',
       render: (quiz: Quiz) => (
-        <span className="text-gray-600">{quiz.timeLimit || 30} min{quiz.timingMode === 'overall' ? ' (whole exam)' : ''}</span>
+        <span className="text-gray-600">{quiz.timeLimit ? `${quiz.timeLimit} min` : 'Not set'}{quiz.timeLimit && quiz.timingMode === 'overall' ? ' (whole exam)' : ''}</span>
       ),
     },
     {

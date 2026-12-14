@@ -174,6 +174,9 @@ export function buildExamPayload(
   const timingMode: ExamTimingMode = draft.timingMode === 'overall' ? 'overall' : 'perQuestion';
   if (timingMode === 'overall') {
     const minutes = draft.overallMinutes;
+    if (!minutes) {
+      throw new Error('Set the whole-exam time before saving');
+    }
     if (typeof minutes !== 'number' || !Number.isInteger(minutes) || minutes < 1 || minutes > MAX_EXAM_MINUTES) {
       throw new Error(`Whole-exam time must be between 1 minute and ${MAX_EXAM_MINUTES / 60} hours`);
     }

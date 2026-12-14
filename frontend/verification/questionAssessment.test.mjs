@@ -160,3 +160,15 @@ test('unified exam payload validates MCQ options and per-question points bounds'
     questions: [{ text: 'Too many points', questionType: 'shortAnswer', difficulty: 'Easy', timeLimit: 60, points: 1001 }],
   }, [], bank), /points must be a whole number between 1 and 1000/);
 });
+
+test('whole-exam timing has no preset time: the teacher must set one', () => {
+  const exam = (overallMinutes) => ({
+    title: 'Final', description: '', courseId: 'course-1', scheduledStart: null,
+    cameraMonitoring: true, violationLimit: 3, timingMode: 'overall', overallMinutes,
+    questions: [{ text: 'Q', questionType: 'shortAnswer', difficulty: 'Easy', timeLimit: 60, points: 1 }],
+  });
+  for (const unset of [0, undefined]) {
+    assert.throws(() => buildExamPayload(exam(unset), [], []), /Set the whole-exam time/);
+  }
+  assert.equal(buildExamPayload(exam(45), [], []).timeLimit, 45);
+});
