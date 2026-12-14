@@ -27,7 +27,9 @@ function setup({ courseOwner = 'teacher', courseError = null as any, writeError 
   };
   const write = jest.fn(input => { values = input; return query; });
   const query: any = { update: write, eq: (key: string, value: string) => { filters[key] = value; return query; },
-    select: () => query, single: finish, maybeSingle: finish };
+    select: () => query, single: finish,
+    // The pre-edit read of the stored exam (timer settings are kept as created).
+    maybeSingle: async () => ({ data: filters.id === stored.id && filters.teacher_id === stored.teacher_id ? { ...stored } : null, error: null }) };
   mockFrom.mockImplementation(table => {
     if (table === 'teacher_quizzes') return query;
     if (table === 'courses') return { select: () => ({ eq: (_key: string, id: string) => ({
@@ -115,4 +117,13 @@ test.each([0, -2, 1001, 2.5])('rejects invalid per-question points (%s)', async 
     questions: [{ ...payload.questions[0], points: invalidPoints as any }],
   })).rejects.toMatchObject({ statusCode: 400 });
   expect(write).not.toHaveBeenCalled();
+});
+
+test('an edit never changes the timer mode and keeps a whole-exam time as created', async () => {
+  const { stored, write } = setup();
+  Object.assign(stored, { timing_mode: 'overall', time_limit: 30 });
+  const result = await quizService.updateQuiz('exam', 'teacher', { ...payload, timeLimit: 90, timingMode: 'perQuestion' } as any);
+  expect(write.mock.calls[0][0]).not.toHaveProperty('timing_mode');
+  expect(write.mock.calls[0][0].time_limit).toBe(30);
+  expect(result).toMatchObject({ timingMode: 'overall', timeLimit: 30 });
 });
