@@ -24,6 +24,8 @@ interface QuestionAssessmentDraft {
 
 export type ExamTimingMode = 'perQuestion' | 'overall';
 export const MAX_EXAM_MINUTES = 600;
+export const MIN_QUESTION_SECONDS = 10;
+export const MAX_QUESTION_SECONDS = 3600;
 
 export interface ExamAssessmentDraft {
   title: string;
@@ -111,7 +113,10 @@ function normalizeManualQuestion(
     throw new Error(`Question ${index + 1}: points must be a whole number between ${MIN_QUESTION_POINTS} and ${MAX_QUESTION_POINTS}`);
   }
 
-  const timeLimit = Number.isFinite(question.timeLimit) && question.timeLimit > 0 ? question.timeLimit : 60;
+  const timeLimit = question.timeLimit === undefined || question.timeLimit === null ? 60 : question.timeLimit;
+  if (!Number.isInteger(timeLimit) || timeLimit < MIN_QUESTION_SECONDS || timeLimit > MAX_QUESTION_SECONDS) {
+    throw new Error(`Question ${index + 1}: time must be between ${MIN_QUESTION_SECONDS} seconds and ${MAX_QUESTION_SECONDS / 60} minutes`);
+  }
 
   if (questionType === 'shortAnswer') {
     return {
@@ -169,8 +174,10 @@ export function buildExamPayload(
   if (timingMode === 'overall') {
     const minutes = draft.overallMinutes;
     if (typeof minutes !== 'number' || !Number.isInteger(minutes) || minutes < 1 || minutes > MAX_EXAM_MINUTES) {
-      throw new Error(`Whole-exam time must be a whole number of minutes from 1 to ${MAX_EXAM_MINUTES}`);
+      throw new Error(`Whole-exam time must be between 1 minute and ${MAX_EXAM_MINUTES / 60} hours`);
     }
+  } else if (Math.ceil(totalSeconds / 60) > MAX_EXAM_MINUTES) {
+    throw new Error(`The question timers add up to more than ${MAX_EXAM_MINUTES / 60} hours. Shorten some questions or use a whole-exam timer.`);
   }
 
   return {

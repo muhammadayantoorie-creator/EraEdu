@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { DataTable, QuizOpeningConfirmationModal } from '../../../components/shared';
+import { DataTable, DurationInput, QuizOpeningConfirmationModal } from '../../../components/shared';
 import api from '../../../services/api';
 import { ExamSaveSession } from '../../../services/examSaveSession';
 import {
   buildExamPayload,
   calculateTotalPoints,
   MAX_EXAM_MINUTES,
+  MAX_QUESTION_SECONDS,
+  MIN_QUESTION_SECONDS,
   type AssessmentQuestionType,
   type ExamTimingMode,
 } from '../../../services/questionAssessment';
@@ -173,6 +175,7 @@ const TeacherQuizzes = () => {
     answerText: '',
   });
 
+  const [bulkQuestionSeconds, setBulkQuestionSeconds] = useState(60);
   const [formData, setFormData] = useState({
     title: '',
     description: '',
@@ -727,26 +730,40 @@ const TeacherQuizzes = () => {
                       </div>
                       {formData.timingMode === 'overall' ? (
                         <div className="mt-2">
-                          <label htmlFor="exam-overall-minutes" className="sr-only">Whole exam time in minutes</label>
-                          <div className="flex items-center gap-2">
-                            <input
-                              id="exam-overall-minutes"
-                              type="number"
-                              min={1}
-                              max={MAX_EXAM_MINUTES}
-                              step={1}
-                              value={formData.overallMinutes}
-                              onChange={(e) => setFormData(prev => ({ ...prev, overallMinutes: parseInt(e.target.value, 10) || 0 }))}
-                              className="w-24 rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:ring-primary-500"
-                            />
-                            <span className="text-sm text-gray-600">minutes for the whole exam</span>
-                          </div>
+                          <DurationInput
+                            baseUnit="minutes"
+                            label="Whole exam time"
+                            hideLabel
+                            value={formData.overallMinutes}
+                            onChange={(minutes) => setFormData(prev => ({ ...prev, overallMinutes: minutes }))}
+                          />
+                          <p className="mt-1 text-xs text-gray-500">Any time from 1 minute to {MAX_EXAM_MINUTES / 60} hours.</p>
                           <p className="mt-1 text-xs text-gray-500">Students can move between questions and change answers until time runs out; the exam then submits automatically.</p>
                         </div>
                       ) : (
-                        <p className="mt-2 text-xs text-gray-500">
-                          Each question has its own timer. Total: {formData.timeLimit} minutes (calculated from questions).
-                        </p>
+                        <div className="mt-2 space-y-2">
+                          <p className="text-xs text-gray-500">
+                            Each question has its own timer (set it on each question below, {MIN_QUESTION_SECONDS} sec to {MAX_QUESTION_SECONDS / 60} min). Total: {formData.timeLimit} minutes.
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2">
+                            <DurationInput
+                              baseUnit="seconds"
+                              label="Same time for all questions"
+                              value={bulkQuestionSeconds}
+                              onChange={setBulkQuestionSeconds}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setFormData(prev => ({
+                                ...prev,
+                                questions: prev.questions.map(q => ({ ...q, timeLimit: bulkQuestionSeconds })),
+                              }))}
+                              className="rounded-md border border-primary-300 bg-white px-3 py-1.5 text-xs font-semibold text-primary-700 hover:bg-primary-50"
+                            >
+                              Apply to all questions
+                            </button>
+                          </div>
+                        </div>
                       )}
                     </div>
                     <div>
@@ -951,21 +968,19 @@ const TeacherQuizzes = () => {
                             </div>
 
                             {/* Time Section (per-question timer only) */}
-                            {formData.timingMode !== 'overall' && <div className="flex items-center gap-1.5 bg-white px-2 py-1 border border-gray-300 rounded-lg">
-                              <ClockIcon className="h-4 w-4 text-gray-400" />
-                              <input
-                                type="number"
-                                min="30"
-                                max="2700"
-                                step="5"
-                                value={question.timeLimit}
-                                onChange={(e) => updateQuestion(qIndex, 'timeLimit', parseInt(e.target.value, 10) || 60)}
-                                aria-label={`Question ${qIndex + 1} time limit in seconds`}
-                                className="w-16 text-sm border-none focus:ring-0 p-0"
-                                placeholder="60"
-                              />
-                              <span className="text-[10px] font-bold text-gray-400 uppercase">sec</span>
-                            </div>}
+                            {formData.timingMode !== 'overall' && (
+                              <div className="flex items-center gap-1.5 bg-white px-2 py-1 border border-gray-300 rounded-lg">
+                                <ClockIcon className="h-4 w-4 text-gray-400" aria-hidden="true" />
+                                <DurationInput
+                                  compact
+                                  hideLabel
+                                  baseUnit="seconds"
+                                  label={`Question ${qIndex + 1} time`}
+                                  value={question.timeLimit}
+                                  onChange={(seconds) => updateQuestion(qIndex, 'timeLimit', seconds)}
+                                />
+                              </div>
+                            )}
 
                             {/* Difficulty Section */}
                             <select

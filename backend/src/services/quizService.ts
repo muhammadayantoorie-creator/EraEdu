@@ -787,6 +787,9 @@ export async function finalizeExpiredTeacherAttempts(options: {
   }
 }
 const MAX_QUESTIONS = 200;
+// Per-question timer bounds (seconds), set by the teacher on each question.
+const MIN_QUESTION_SECONDS = 10;
+const MAX_QUESTION_SECONDS = 3600;
 const MAX_QUESTION_TEXT_LEN = 2000;
 const MAX_OPTION_LEN = 500;
 const MAX_OPTIONS = 10;
@@ -908,6 +911,11 @@ function validateQuizPayload(data: QuizData) {
     }
     if (q.questionType !== undefined && q.questionType !== 'multipleChoice' && q.questionType !== 'shortAnswer') {
       throw err(`Question ${i + 1}: questionType must be multipleChoice or shortAnswer`);
+    }
+    if (q.timeLimit !== undefined && q.timeLimit !== null) {
+      if (typeof q.timeLimit !== 'number' || !Number.isInteger(q.timeLimit) || q.timeLimit < MIN_QUESTION_SECONDS || q.timeLimit > MAX_QUESTION_SECONDS) {
+        throw err(`Question ${i + 1}: time must be between ${MIN_QUESTION_SECONDS} seconds and ${MAX_QUESTION_SECONDS / 60} minutes`);
+      }
     }
     if (q.points !== undefined && q.points !== null) {
       if (typeof q.points !== 'number' || !Number.isInteger(q.points) || q.points < MIN_QUESTION_POINTS || q.points > MAX_QUESTION_POINTS) {
