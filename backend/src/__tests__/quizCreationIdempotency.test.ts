@@ -139,3 +139,27 @@ it('HTTP controller forwards the idempotency header and preserves the teacher id
   expect(first.status).toBe(201); expect(retry.status).toBe(201);
   expect(first.body.data._id).toBe(retry.body.data._id);
 });
+
+describe('whole-exam timing mode', () => {
+  it('stores timing_mode overall with the teacher-set minutes and returns it', async () => {
+    const { inserts } = setup();
+    const quiz = await quizService.createQuiz('teacher', { ...payload, timeLimit: 30, timingMode: 'overall' }, otherKey);
+    expect(inserts[0]).toMatchObject({ timing_mode: 'overall', time_limit: 30 });
+    expect(quiz).toMatchObject({ timingMode: 'overall', timeLimit: 30 });
+  });
+
+  it('keeps per-question exams free of the new column', async () => {
+    const { inserts } = setup();
+    const quiz = await quizService.createQuiz('teacher', payload, otherKey);
+    expect(inserts[0]).not.toHaveProperty('timing_mode');
+    expect(quiz).toMatchObject({ timingMode: 'perQuestion' });
+  });
+
+  it('rejects an unknown mode or a missing whole-exam time', async () => {
+    setup();
+    await expect(quizService.createQuiz('teacher', { ...payload, timingMode: 'sometimes' as any }, otherKey))
+      .rejects.toMatchObject({ statusCode: 400 });
+    await expect(quizService.createQuiz('teacher', { ...payload, timeLimit: undefined, timingMode: 'overall' }, otherKey))
+      .rejects.toMatchObject({ statusCode: 400 });
+  });
+});
