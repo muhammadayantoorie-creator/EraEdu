@@ -119,11 +119,16 @@ test.each([0, -2, 1001, 2.5])('rejects invalid per-question points (%s)', async 
   expect(write).not.toHaveBeenCalled();
 });
 
-test('an edit never changes the timer mode and keeps a whole-exam time as created', async () => {
+test('an edit can switch the timing mode and set the whole-exam time', async () => {
   const { stored, write } = setup();
-  Object.assign(stored, { timing_mode: 'overall', time_limit: 30 });
-  const result = await quizService.updateQuiz('exam', 'teacher', { ...payload, timeLimit: 90, timingMode: 'perQuestion' } as any);
+  const result = await quizService.updateQuiz('exam', 'teacher', { ...payload, timeLimit: 45, timingMode: 'overall' } as any);
+  expect(write.mock.calls[0][0]).toMatchObject({ timing_mode: 'overall', time_limit: 45 });
+  expect(stored).toMatchObject({ timing_mode: 'overall', time_limit: 45 });
+  expect(result).toMatchObject({ timingMode: 'overall', timeLimit: 45 });
+});
+
+test('an older client that sends no timing mode keeps the stored mode', async () => {
+  const { write } = setup();
+  await quizService.updateQuiz('exam', 'teacher', payload);
   expect(write.mock.calls[0][0]).not.toHaveProperty('timing_mode');
-  expect(write.mock.calls[0][0].time_limit).toBe(30);
-  expect(result).toMatchObject({ timingMode: 'overall', timeLimit: 30 });
 });
