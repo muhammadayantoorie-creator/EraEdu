@@ -501,7 +501,22 @@ type TeacherAttemptState = Record<string, {
   activatedAt?: string;
   deadlineAt?: string;
   answer?: SavedAttemptAnswer;
+  // Highest client answer sequence the server accepted (migration 039).
+  answerSeq?: number;
 }>;
+
+// Offline-synced answers carry a per-attempt sequence that only grows. The
+// server keeps the highest accepted one per question and ignores older ones.
+export const MAX_CLIENT_ANSWER_SEQ = 999_999_999_999_999;
+
+export function isValidClientAnswerSeq(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= MAX_CLIENT_ANSWER_SEQ;
+}
+
+function answerSeqOf(entry: { answerSeq?: unknown } | undefined): number | null {
+  const value = entry?.answerSeq;
+  return isValidClientAnswerSeq(value) ? value : null;
+}
 
 type TeacherQuizSnapshot = {
   id?: string;
@@ -576,6 +591,7 @@ function publicTeacherAttempt(attempt: any) {
     : {}) as TeacherAttemptState;
   const savedAnswers: Record<string, number | string> = {};
   const questionStates: Record<string, { activatedAt?: string; deadlineAt?: string }> = {};
+  const answerVersions: Record<string, number> = {};
 
   for (let questionIndex = 0; questionIndex < questions.length; questionIndex += 1) {
     const questionId = `${quizId}-q${questionIndex}`;
@@ -586,6 +602,8 @@ function publicTeacherAttempt(attempt: any) {
         ...(entry.deadlineAt ? { deadlineAt: entry.deadlineAt } : {}),
       };
     }
+    const confirmedSeq = answerSeqOf(entry);
+    if (confirmedSeq !== null) answerVersions[questionId] = confirmedSeq;
     const saved = entry?.answer;
     if (!saved || saved.selectedAnswer === null || saved.selectedAnswer === undefined) continue;
     const isShortAnswer = saved.questionType === 'shortAnswer'
@@ -615,6 +633,7 @@ function publicTeacherAttempt(attempt: any) {
     submissionReason: attempt.submission_reason || null,
     questionStates,
     savedAnswers,
+    answerVersions,
     quiz: {
       _id: quizId,
       title: snapshot.title || 'Exam',
@@ -1323,8 +1342,12 @@ export const quizService = {
     userId: string,
     questionId: string,
     selectedAnswer: number | string,
+    clientSeq?: number,
   ) {
     await assertStudentEmailPolicy(userId);
+    if (clientSeq !== undefined && !isValidClientAnswerSeq(clientSeq)) {
+      throw submissionError('Answer version must be a whole number');
+    }
     const { data: attempt, error } = await supabase
       .from('quiz_attempts')
       .select('id, quiz_id, status, teacher_quiz_snapshot')
@@ -1347,13 +1370,26 @@ export const quizService = {
     // This endpoint represents an explicit edit, including clearing a short
     // answer. Defaults are never sent on load; the database checks the same
     // activation/deadline for a clear as for any other change.
-    const updated = await teacherAttemptAction(userId, attemptId, 'answer', undefined, [saved]);
+    // With a clientSeq the database ignores an update that is not newer than
+    // the confirmed one for this question, so a delayed duplicate or an older
+    // offline edit can never overwrite a newer saved answer.
+    const updated = await teacherAttemptAction(
+      userId,
+      attemptId,
+      'answer',
+      undefined,
+      [clientSeq === undefined ? saved : { ...saved, clientSeq } as SavedAttemptAnswer],
+    );
+    const entry = ((updated.teacher_question_state || {}) as TeacherAttemptState)[saved.questionId];
     return {
       attemptId: updated.id,
       status: updated.status,
       serverNow: updated.serverNow || updated.server_now,
       saved: updated.status === 'in-progress',
       expired: updated.expired === true,
+      questionId: saved.questionId,
+      // null when the database predates answer versioning (migration 039).
+      confirmedSeq: answerSeqOf(entry),
     };
   },
 

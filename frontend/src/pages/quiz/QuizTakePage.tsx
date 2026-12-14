@@ -6,6 +6,13 @@ import { INTEGRITY_SAVED, queueIntegrityEvent } from '../../services/integrityOu
 import toast from 'react-hot-toast';
 import { ClockIcon, CheckCircleIcon, ExclamationTriangleIcon, ShieldCheckIcon } from '@heroicons/react/24/outline';
 import { getErrorMessage } from '../../utils/errorMessage';
+import {
+  ExamOfflineStore, createExamKeyValue, hasOfflineExamMarker, newUpdateId, purgeStaleOfflineExams,
+  type OfflineExamRecord,
+} from '../../services/examOfflineStore';
+import { ExamAnswerSync, type SyncSnapshot } from '../../services/examAnswerSync';
+import ExamSyncStatus from '../../components/shared/ExamSyncStatus';
+import { registerExamOfflineShell } from '../../services/examOfflineShell';
 
 // Face models are large. Load them only for quizzes where monitoring is on,
 // so normal quizzes become ready without downloading ML code.
@@ -52,6 +59,7 @@ interface ActiveTeacherAttempt {
   quiz?: QuizData['quiz'];
   questionStates?: Record<string, QuestionDeadline>;
   savedAnswers?: Record<string, number | string>;
+  answerVersions?: Record<string, number>;
   autoSubmitted?: boolean;
   submissionReason?: string | null;
 }
@@ -73,6 +81,28 @@ const formatTime = (seconds: number) => {
 
 const apiErrorMessage = (error: unknown, fallback: string) =>
   getErrorMessage(error, fallback);
+
+// No HTTP response at all: the device is offline or the server is unreachable.
+const isNetworkFailure = (error: any) => !!error && !error.response;
+
+const safeLocalStorage = (): Storage | null => {
+  try { return window.localStorage; } catch { return null; }
+};
+
+type ExamTabMessage =
+  | { type: 'hello' | 'here' | 'bye' | 'closed'; tabId: string }
+  | { type: 'answer'; tabId: string; questionIndex: number; value: number | string; seq: number }
+  | { type: 'activated'; tabId: string; questionId: string; activatedAt?: string; deadlineAt: string };
+
+function isTabMessage(value: any): value is ExamTabMessage {
+  if (!value || typeof value !== 'object' || typeof value.tabId !== 'string') return false;
+  if (['hello', 'here', 'bye', 'closed'].includes(value.type)) return true;
+  if (value.type === 'answer') {
+    return Number.isInteger(value.questionIndex) && Number.isSafeInteger(value.seq)
+      && (typeof value.value === 'string' || Number.isInteger(value.value));
+  }
+  return value.type === 'activated' && typeof value.questionId === 'string' && typeof value.deadlineAt === 'string';
+}
 
 type ViolationType =
   | 'TAB_SWITCH'
@@ -105,7 +135,15 @@ interface ViolationPayload {
 const QuizTakePage = () => {
   const { attemptId } = useParams<{ attemptId: string }>();
   const navigate = useNavigate();
-  const userId = useAuthStore(state => state.user?._id);
+  const authUserId = useAuthStore(state => state.user?._id);
+  const authCheckError = useAuthStore(state => state.authCheckError);
+  // Offline refresh: the account check cannot reach the server, but this
+  // browser holds this student's saved copy of the attempt. Nothing is sent to
+  // the server until the session is confirmed again.
+  const offlineUserId = !authUserId && authCheckError && attemptId
+    ? hasOfflineExamMarker(safeLocalStorage(), attemptId)
+    : null;
+  const userId = authUserId ?? offlineUserId ?? undefined;
 
   const [quizData,             setQuizData]             = useState<QuizData | null>(null);
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
@@ -114,7 +152,15 @@ const QuizTakePage = () => {
   const [questionDeadlines,    setQuestionDeadlines]    = useState<Record<string, QuestionDeadline>>({});
   const [serverClockOffsetMs,  setServerClockOffsetMs]  = useState(0);
   const [activatingQuestion,   setActivatingQuestion]   = useState(false);
-  const [savingQuestionId,     setSavingQuestionId]     = useState<string | null>(null);
+  const [savingLocally,        setSavingLocally]        = useState(false);
+  const [online,               setOnline]               = useState(() => typeof navigator === 'undefined' || navigator.onLine !== false);
+  const [syncState,            setSyncState]            = useState<SyncSnapshot | null>(null);
+  const [storageDurable,       setStorageDurable]       = useState(true);
+  const [otherTabOpen,         setOtherTabOpen]         = useState(false);
+  const [waitingForConnection, setWaitingForConnection] = useState(false);
+  const [timeExpired,          setTimeExpired]          = useState(false);
+  const [statusNow,            setStatusNow]            = useState(() => Date.now());
+  const [storeGeneration,      setStoreGeneration]      = useState(0);
   const [loadError,            setLoadError]            = useState<string | null>(null);
   const [activationError,      setActivationError]      = useState<string | null>(null);
   const [activationRetry,      setActivationRetry]      = useState(0);
@@ -146,9 +192,15 @@ const QuizTakePage = () => {
   const selectedAnswersRef     = useRef<Record<number, number | string>>({});
   const quizDataRef            = useRef<QuizData | null>(null);
   const currentQuestionIndexRef = useRef(0);
-  const answerWriteQueueRef    = useRef<Promise<void>>(Promise.resolve());
-  const failedAnswersRef       = useRef(new Map<string, PendingAnswer>());
   const savedAnswersRef        = useRef<Record<number, number | string>>({});
+  const storeRef               = useRef<ExamOfflineStore | null>(null);
+  const syncRef                = useRef<ExamAnswerSync | null>(null);
+  const channelRef             = useRef<BroadcastChannel | null>(null);
+  const tabIdRef               = useRef(newUpdateId());
+  const answerSeqByIndexRef    = useRef<Record<number, number>>({});
+  const questionDeadlinesRef   = useRef<Record<string, QuestionDeadline>>({});
+  const automaticSubmitRef     = useRef(false);
+  const closedHandledRef       = useRef(false);
   const fullscreenEnteredRef   = useRef(!!document.fullscreenElement);
   const viewportBaselineRef    = useRef({
     width: window.innerWidth,
@@ -177,6 +229,10 @@ const QuizTakePage = () => {
   useEffect(() => {
     quizDataRef.current = quizData;
   }, [quizData]);
+
+  useEffect(() => {
+    questionDeadlinesRef.current = questionDeadlines;
+  }, [questionDeadlines]);
 
   useEffect(() => {
     currentQuestionIndexRef.current = currentQuestionIndex;
@@ -503,65 +559,43 @@ const QuizTakePage = () => {
     setSelectedAnswers(next);
   }, []);
 
+  // Every answer change is written to this device first (IndexedDB), then
+  // the sync queue sends it. A slow or missing connection never loses it.
   const persistAnswer = useCallback(async (pending: PendingAnswer): Promise<boolean> => {
-    if (!attemptId) return false;
-
-    const runWrite = async () => {
-      setSavingQuestionId(pending.questionId);
-      try {
-        let response: any;
-        let lastError: unknown;
-        for (let retry = 0; retry < 3; retry += 1) {
-          try {
-            response = await api.post(`/quizzes/attempt/${attemptId}/answer`, {
-              questionId: pending.questionId,
-              selectedAnswer: pending.selectedAnswer,
-            });
-            break;
-          } catch (error: any) {
-            lastError = error;
-            const status = error?.response?.status;
-            if (status && status >= 400 && status < 500 && status !== 429) break;
-            if (retry < 2) await new Promise(resolve => setTimeout(resolve, 250 * (retry + 1)));
-          }
-        }
-        if (!response) throw lastError || new Error('Answer request failed');
-
-        const result = response.data?.data || {};
-        if (result.status && result.status !== 'in-progress') {
-          navigateToResults();
-          return;
-        }
-        if (result.expired) setTimeLeft(0);
-        savedAnswersRef.current[pending.questionIndex] = pending.selectedAnswer;
-        failedAnswersRef.current.delete(pending.questionId);
-        setAnswerWriteError(failedAnswersRef.current.size ? 'Some answers have not been saved. Retry or reload the saved answers.' : null);
-      } catch (error: any) {
-        const message = apiErrorMessage(error, 'Your answer could not be saved. Retry before finishing the exam.');
-        const isFinished = error?.response?.status === 409 && /already submitted|no longer active/i.test(message);
-        if (isFinished) {
-          navigateToResults();
-          return;
-        }
-        failedAnswersRef.current.set(pending.questionId, pending);
-        setAnswerWriteError(message);
-        throw error;
-      } finally {
-        setSavingQuestionId(current => current === pending.questionId ? null : current);
-      }
-    };
-
-    const task = answerWriteQueueRef.current
-      .catch(() => undefined)
-      .then(runWrite);
-    answerWriteQueueRef.current = task.catch(() => undefined);
+    const store = storeRef.current;
+    const sync = syncRef.current;
+    if (!attemptId || !store || !sync) return false;
+    setSavingLocally(true);
     try {
-      await task;
+      const saved = await store.recordAnswer(pending.questionId, pending.questionIndex, pending.selectedAnswer);
+      savedAnswersRef.current[pending.questionIndex] = pending.selectedAnswer;
+      answerSeqByIndexRef.current[pending.questionIndex] = saved.seq;
+      setAnswerWriteError(null);
+      channelRef.current?.postMessage({
+        type: 'answer', tabId: tabIdRef.current, questionIndex: pending.questionIndex, value: pending.selectedAnswer, seq: saved.seq,
+      } satisfies ExamTabMessage);
+      void sync.flush();
       return true;
     } catch {
-      return false;
+      // Device storage refused the write (e.g. quota). Fall back to sending
+      // the answer directly so it is still saved while the server is reachable.
+      setStorageDurable(false);
+      try {
+        await api.post(`/quizzes/attempt/${attemptId}/answer`, {
+          questionId: pending.questionId,
+          selectedAnswer: pending.selectedAnswer,
+        });
+        savedAnswersRef.current[pending.questionIndex] = pending.selectedAnswer;
+        setAnswerWriteError(null);
+        return true;
+      } catch (error: any) {
+        setAnswerWriteError(apiErrorMessage(error, 'This answer could not be saved on this device or on the server. Keep this tab open and try again.'));
+        return false;
+      }
+    } finally {
+      setSavingLocally(false);
     }
-  }, [attemptId, navigateToResults]);
+  }, [attemptId]);
 
   const flushShortAnswer = useCallback(async (questionIndex = currentQuestionIndexRef.current) => {
     if (shortAnswerSaveRef.current) {
@@ -578,63 +612,304 @@ const QuizTakePage = () => {
     return persistAnswer({ questionId: question._id, questionIndex, selectedAnswer });
   }, [persistAnswer]);
 
-  const flushPendingAnswerWrites = useCallback(async () => {
-    const currentSaved = await flushShortAnswer();
-    await answerWriteQueueRef.current;
-    return currentSaved && failedAnswersRef.current.size === 0;
-  }, [flushShortAnswer]);
+  // Apply an attempt (from the server, merged with this device's unsent
+  // changes, or from this device alone while offline) to the page.
+  const applyAttemptRecord = useCallback((record: OfflineExamRecord) => {
+    const quiz = record.quiz as QuizData['quiz'];
+    const restoredAnswers: Record<number, number | string> = {};
+    const seqs: Record<number, number> = {};
+    quiz.questions.forEach((question, index) => {
+      const saved = record.answers[question._id];
+      if (saved && saved.status !== 'rejected') {
+        restoredAnswers[index] = saved.value;
+        seqs[index] = saved.seq;
+      }
+    });
+    selectedAnswersRef.current = restoredAnswers;
+    savedAnswersRef.current = { ...restoredAnswers };
+    answerSeqByIndexRef.current = seqs;
+    setAnswerWriteError(null);
+    setSelectedAnswers(restoredAnswers);
+    questionDeadlinesRef.current = record.questionStates || {};
+    setQuestionDeadlines(record.questionStates || {});
+    setServerClockOffsetMs(record.serverClockOffsetMs);
+    const storedIndex = Number(sessionStorage.getItem(`currentExamQuestion:${record.attemptId}`));
+    const initialIndex = Number.isInteger(storedIndex) && storedIndex >= 0 && storedIndex < quiz.questions.length
+      ? storedIndex
+      : Math.min(Math.max(0, record.currentIndex), quiz.questions.length - 1);
+    currentQuestionIndexRef.current = initialIndex;
+    setCurrentQuestionIndex(initialIndex);
+    setQuizData({ attemptId: record.attemptId, quiz, code: '' });
+  }, []);
+
+  // -----------------------------------------------------------------------
+  // Offline store and answer sync for this attempt and student.
+  // -----------------------------------------------------------------------
+  useEffect(() => {
+    if (!attemptId || !userId) return;
+    const { kv, durable } = createExamKeyValue();
+    setStorageDurable(durable);
+    void purgeStaleOfflineExams(kv).catch(() => undefined);
+    const store = new ExamOfflineStore(kv, userId, attemptId, safeLocalStorage());
+    const activateForSync = async (questionId: string) => {
+      const response = await api.post(`/quizzes/attempt/${attemptId}/activate`, { questionId });
+      const result = response.data?.data;
+      if (result?.status === 'in-progress' && typeof result.deadlineAt === 'string') {
+        await store.setQuestionState(questionId, { activatedAt: result.activatedAt, deadlineAt: result.deadlineAt });
+      }
+      return result;
+    };
+    const sync = new ExamAnswerSync(store, {
+      send: async (answer) => {
+        const post = () => api.post(`/quizzes/attempt/${attemptId}/answer`, {
+          questionId: answer.questionId,
+          selectedAnswer: answer.value,
+          clientSeq: answer.seq,
+          clientUpdateId: answer.updateId,
+        });
+        let response: any;
+        try {
+          response = await post();
+        } catch (error: any) {
+          if (isNetworkFailure(error)) setOnline(false);
+          // Whole-exam timing lets a student answer a question first opened
+          // while offline; the server opens it now with the exam's original
+          // deadline, then the answer is checked against that deadline.
+          if (error?.response?.status === 400 && /not been activated/i.test(apiErrorMessage(error, ''))) {
+            const activated = await activateForSync(answer.questionId);
+            if (activated?.status && activated.status !== 'in-progress') return { kind: 'closed' };
+            response = await post();
+          } else {
+            throw error;
+          }
+        }
+        setOnline(true);
+        const result = response.data?.data || {};
+        if (result.status && result.status !== 'in-progress') return { kind: 'closed' };
+        return { kind: 'confirmed', confirmedSeq: typeof result.confirmedSeq === 'number' ? result.confirmedSeq : null };
+      },
+      submit: async () => {
+        try {
+          await api.post(`/quizzes/${attemptId}/submit-all`, { answers: [] });
+        } catch (error) {
+          if (isNetworkFailure(error)) setOnline(false);
+          throw error;
+        }
+        setOnline(true);
+        return { kind: 'done' };
+      },
+      onChange: (snapshot) => setSyncState(snapshot),
+      withLock: typeof navigator !== 'undefined' && navigator.locks?.request
+        ? async (fn) => Boolean(await navigator.locks.request(`eraedu-exam-sync:${attemptId}`, { ifAvailable: true }, async (lock) => {
+          if (!lock) return false;
+          await fn();
+          return true;
+        }))
+        : undefined,
+    });
+    storeRef.current = store;
+    syncRef.current = sync;
+    closedHandledRef.current = false;
+    setStoreGeneration(value => value + 1);
+    void registerExamOfflineShell();
+    return () => {
+      sync.stop();
+      if (storeRef.current === store) storeRef.current = null;
+      if (syncRef.current === sync) syncRef.current = null;
+    };
+  }, [attemptId, userId]);
+
+  // The server closed the attempt (confirmed submission, expiry, or another
+  // tab submitted): drop this device's copy and show the results.
+  useEffect(() => {
+    if (!syncState?.closed || closedHandledRef.current) return;
+    closedHandledRef.current = true;
+    if (syncState.submission === 'confirmed') {
+      toast.success(
+        automaticSubmitRef.current
+          ? 'Time expired — your saved answers have been submitted for teacher grading.'
+          : 'Exam submitted successfully! Your teacher will grade your answers.',
+      );
+    }
+    channelRef.current?.postMessage({ type: 'closed', tabId: tabIdRef.current } satisfies ExamTabMessage);
+    void storeRef.current?.remove().catch(() => undefined);
+    navigateToResults();
+  }, [navigateToResults, syncState]);
+
+  // Connection changes: resend at once when it returns; count down retries.
+  useEffect(() => {
+    const goOnline = () => {
+      setOnline(true);
+      void syncRef.current?.retryNow();
+      setActivationRetry(value => value + 1);
+      if (!useAuthStore.getState().user) void useAuthStore.getState().checkAuth();
+    };
+    const goOffline = () => setOnline(false);
+    window.addEventListener('online', goOnline);
+    window.addEventListener('offline', goOffline);
+    const tick = window.setInterval(() => setStatusNow(Date.now()), 1000);
+    return () => {
+      window.removeEventListener('online', goOnline);
+      window.removeEventListener('offline', goOffline);
+      window.clearInterval(tick);
+    };
+  }, []);
+
+  // Same exam in several tabs: detect it, share answers, and close together.
+  // Tabs cannot change a deadline; every deadline comes from the server.
+  useEffect(() => {
+    if (!attemptId || typeof BroadcastChannel === 'undefined') return;
+    const tabId = tabIdRef.current;
+    const channel = new BroadcastChannel(`eraedu-exam:${attemptId}`);
+    channelRef.current = channel;
+    const peers = new Set<string>();
+    channel.onmessage = (event: MessageEvent) => {
+      const message = event.data;
+      if (!isTabMessage(message) || message.tabId === tabId) return;
+      if (message.type === 'hello' || message.type === 'here') {
+        peers.add(message.tabId);
+        setOtherTabOpen(true);
+        if (message.type === 'hello') channel.postMessage({ type: 'here', tabId } satisfies ExamTabMessage);
+      } else if (message.type === 'bye') {
+        peers.delete(message.tabId);
+        setOtherTabOpen(peers.size > 0);
+      } else if (message.type === 'answer') {
+        const known = answerSeqByIndexRef.current[message.questionIndex] ?? -1;
+        if (message.seq > known) {
+          answerSeqByIndexRef.current[message.questionIndex] = message.seq;
+          savedAnswersRef.current[message.questionIndex] = message.value;
+          const next = { ...selectedAnswersRef.current, [message.questionIndex]: message.value };
+          selectedAnswersRef.current = next;
+          setSelectedAnswers(next);
+        }
+        void syncRef.current?.refreshCounts();
+      } else if (message.type === 'activated') {
+        const next = { ...questionDeadlinesRef.current, [message.questionId]: { activatedAt: message.activatedAt, deadlineAt: message.deadlineAt } };
+        questionDeadlinesRef.current = next;
+        setQuestionDeadlines(next);
+      } else if (message.type === 'closed') {
+        closedHandledRef.current = true;
+        navigateToResults();
+      }
+    };
+    channel.postMessage({ type: 'hello', tabId } satisfies ExamTabMessage);
+    const sayBye = () => channel.postMessage({ type: 'bye', tabId } satisfies ExamTabMessage);
+    window.addEventListener('pagehide', sayBye);
+    return () => {
+      sayBye();
+      window.removeEventListener('pagehide', sayBye);
+      channel.close();
+      if (channelRef.current === channel) channelRef.current = null;
+    };
+  }, [attemptId, navigateToResults]);
 
   useEffect(() => {
     if (!attemptId) {
       navigate('/dashboard/student/join-quiz');
       return;
     }
+    if (!storeGeneration) return;
     let cancelled = false;
     const loadAttempt = async () => {
       setLoadError(null);
       setQuizData(null);
+      const store = storeRef.current;
       try {
+        // A signed-out offline session never calls the server; it waits for
+        // the account check to succeed when the connection returns.
+        if (!authUserId) throw Object.assign(new Error('Offline'), { offlineSession: true });
         const response = await api.get(`/quizzes/attempt/${attemptId}/active`);
         const active = response.data?.data as ActiveTeacherAttempt | undefined;
         if (cancelled) return;
         if (!active?.attemptId || !active.status) throw new Error('Invalid exam response');
+        setOnline(true);
         if (active.status !== 'in-progress') {
+          await store?.remove().catch(() => undefined);
           navigateToResults();
           return;
         }
         if (!active.quiz?.questions?.length) throw new Error('The exam has no usable questions');
-
-        updateServerClock(active.serverNow);
-        const restoredAnswers: Record<number, number | string> = {};
-        active.quiz.questions.forEach((question, index) => {
-          const saved = active.savedAnswers?.[question._id];
-          if (saved !== undefined) restoredAnswers[index] = saved;
-        });
-        selectedAnswersRef.current = restoredAnswers;
-        savedAnswersRef.current = { ...restoredAnswers };
-        failedAnswersRef.current.clear();
-        setAnswerWriteError(null);
-        setSelectedAnswers(restoredAnswers);
-        setQuestionDeadlines(active.questionStates || {});
-        const storedIndex = Number(sessionStorage.getItem(`currentExamQuestion:${attemptId}`));
-        const initialIndex = Number.isInteger(storedIndex) && storedIndex >= 0 && storedIndex < active.quiz.questions.length
-          ? storedIndex
-          : 0;
-        currentQuestionIndexRef.current = initialIndex;
-        setCurrentQuestionIndex(initialIndex);
-        setQuizData({ attemptId: active.attemptId, quiz: active.quiz, code: '' });
+        const serverTime = active.serverNow ? Date.parse(active.serverNow) : Number.NaN;
+        const offset = Number.isNaN(serverTime) ? 0 : serverTime - Date.now();
+        let record: OfflineExamRecord | null = null;
+        if (store) {
+          try {
+            record = await store.reconcileWithServer({
+              quiz: active.quiz,
+              questionStates: active.questionStates,
+              savedAnswers: active.savedAnswers,
+              answerVersions: active.answerVersions,
+              serverClockOffsetMs: offset,
+            });
+          } catch {
+            setStorageDurable(false);
+          }
+        }
+        if (cancelled) return;
+        if (!record) {
+          // Device storage unavailable: run from the server copy only.
+          const answers: OfflineExamRecord['answers'] = {};
+          active.quiz.questions.forEach((question, index) => {
+            const saved = active.savedAnswers?.[question._id];
+            if (saved !== undefined) {
+              answers[question._id] = { questionId: question._id, questionIndex: index, value: saved, seq: 0, updateId: 'server', status: 'synced' };
+            }
+          });
+          record = {
+            version: 1, attemptId: active.attemptId, userId: userId || '', savedAt: Date.now(),
+            quiz: active.quiz as OfflineExamRecord['quiz'], questionStates: active.questionStates || {},
+            serverClockOffsetMs: offset, currentIndex: 0, lastSeq: 0, answers,
+          };
+        }
+        applyAttemptRecord(record);
+        if (record.submission) {
+          automaticSubmitRef.current = record.submission.automatic;
+          submittingRef.current = true;
+          setSubmitting(true);
+          void syncRef.current?.requestSubmission(record.submission.automatic);
+        } else {
+          void syncRef.current?.flush();
+        }
       } catch (error: any) {
-        if (!cancelled) setLoadError(apiErrorMessage(error, 'Could not load this exam. Please retry.'));
+        if (cancelled) return;
+        if ((isNetworkFailure(error) || error?.offlineSession) && store) {
+          // Offline refresh, crash recovery, or reopening without a connection:
+          // continue from this device's copy. Deadlines in it came from the
+          // server, so no time is added.
+          const record = await store.load().catch(() => null);
+          if (cancelled) return;
+          if (record) {
+            setOnline(false);
+            applyAttemptRecord(record);
+            await syncRef.current?.refreshCounts();
+            if (record.submission) {
+              automaticSubmitRef.current = record.submission.automatic;
+              submittingRef.current = true;
+              setSubmitting(true);
+              void syncRef.current?.requestSubmission(record.submission.automatic);
+            }
+            return;
+          }
+        }
+        setLoadError(apiErrorMessage(error, 'Could not load this exam. Please retry.'));
       }
     };
     void loadAttempt();
     return () => { cancelled = true; };
-  }, [attemptId, loadRetry, navigate, navigateToResults, updateServerClock]);
+  }, [applyAttemptRecord, attemptId, authUserId, loadRetry, navigate, navigateToResults, storeGeneration, userId]);
 
   useEffect(() => {
     if (!quizData || !attemptId) return;
     sessionStorage.setItem(`currentExamQuestion:${attemptId}`, String(currentQuestionIndex));
+    void storeRef.current?.setCurrentIndex(currentQuestionIndex).catch(() => undefined);
   }, [attemptId, currentQuestionIndex, quizData]);
+
+  // Keep the last known server clock offset so a refresh while offline still
+  // counts down against the server's deadline, not a fresh local guess.
+  useEffect(() => {
+    if (!quizData) return;
+    void storeRef.current?.setServerClockOffset(serverClockOffsetMs).catch(() => undefined);
+  }, [quizData, serverClockOffsetMs]);
 
   const activeQuestion = quizData?.quiz.questions[currentQuestionIndex];
   const activeQuestionId = activeQuestion?._id;
@@ -649,11 +924,16 @@ const QuizTakePage = () => {
       setActivatingQuestion(true);
       setActivationError(null);
       try {
+        // Signed-out offline session: wait for the account check to pass.
+        if (!authUserId) throw Object.assign(new Error('Offline'), { offlineSession: true });
         const response = await api.post(`/quizzes/attempt/${attemptId}/activate`, { questionId: activeQuestionId });
         const result = response.data?.data;
         if (cancelled) return;
+        setOnline(true);
+        setWaitingForConnection(false);
         updateServerClock(result?.serverNow);
         if (!result || result.status !== 'in-progress') {
+          void storeRef.current?.remove().catch(() => undefined);
           navigateToResults();
           return;
         }
@@ -664,15 +944,54 @@ const QuizTakePage = () => {
           ...current,
           [activeQuestionId]: { activatedAt: result.activatedAt, deadlineAt: result.deadlineAt },
         }));
+        void storeRef.current?.setQuestionState(activeQuestionId, { activatedAt: result.activatedAt, deadlineAt: result.deadlineAt })
+          .catch(() => undefined);
+        channelRef.current?.postMessage({
+          type: 'activated', tabId: tabIdRef.current, questionId: activeQuestionId, activatedAt: result.activatedAt, deadlineAt: result.deadlineAt,
+        } satisfies ExamTabMessage);
       } catch (error: any) {
-        if (!cancelled) setActivationError(apiErrorMessage(error, 'Could not activate this question. Retry to continue.'));
+        if (cancelled) return;
+        if (isNetworkFailure(error) || error?.offlineSession) {
+          setOnline(false);
+          const known = questionDeadlinesRef.current[activeQuestionId]?.deadlineAt;
+          if (known) {
+            // Already opened before: its original server deadline still applies.
+            setWaitingForConnection(false);
+          } else if (quizDataRef.current?.quiz.timingMode === 'overall') {
+            // Whole-exam timing: every question shares the exam deadline the
+            // server already issued, so the student can keep working offline.
+            const examDeadline = Object.values(questionDeadlinesRef.current)
+              .map(state => state.deadlineAt)
+              .find((deadline): deadline is string => typeof deadline === 'string');
+            if (examDeadline) {
+              setQuestionDeadlines(current => ({ ...current, [activeQuestionId]: { deadlineAt: examDeadline } }));
+              setWaitingForConnection(false);
+            } else {
+              setWaitingForConnection(true);
+            }
+          } else {
+            // Individual timing: the question's clock starts only when the
+            // server opens it, so it stays closed (and costs no time) until
+            // the connection returns.
+            setWaitingForConnection(true);
+          }
+          return;
+        }
+        setActivationError(apiErrorMessage(error, 'Could not activate this question. Retry to continue.'));
       } finally {
         if (!cancelled) setActivatingQuestion(false);
       }
     };
     void activate();
     return () => { cancelled = true; };
-  }, [activeQuestionId, activationRetry, attemptId, navigateToResults, quizData, secureModeReady, submitting, updateServerClock]);
+  }, [activeQuestionId, activationRetry, attemptId, authUserId, navigateToResults, quizData, secureModeReady, submitting, updateServerClock]);
+
+  // While a question waits for the connection, keep trying in the background.
+  useEffect(() => {
+    if (!waitingForConnection) return;
+    const timer = window.setInterval(() => setActivationRetry(value => value + 1), 5000);
+    return () => window.clearInterval(timer);
+  }, [waitingForConnection]);
 
   // Derive elapsed time from the server deadline on every tick. A background
   // tab can delay this interval, but it cannot grant extra time on return.
@@ -693,21 +1012,28 @@ const QuizTakePage = () => {
     return () => window.clearInterval(timer);
   }, [activeDeadline, serverClockOffsetMs]);
 
+  // The submission request is saved on this device first, then sent after
+  // every saved answer. Offline, it waits and is sent when the connection
+  // returns; the server makes repeated submissions harmless.
   const handleSubmitQuiz = useCallback(async (automatic = false) => {
     const data = quizDataRef.current;
+    const sync = syncRef.current;
     if (!data || !attemptId || submittingRef.current) return;
 
     submittingRef.current = true;
     setSubmitting(true);
-    let completed = false;
-    try {
-      const currentSaved = await flushPendingAnswerWrites();
-      if (!automatic && !currentSaved) {
-        toast.error('Your latest answer could not be saved. Retry it before submitting.');
+    automaticSubmitRef.current = automatic;
+    await flushShortAnswer();
+    if (sync) {
+      try {
+        await sync.requestSubmission(automatic);
         return;
+      } catch {
+        // Device storage failed; fall through to a direct submission.
       }
+    }
+    try {
       await api.post(`/quizzes/${attemptId}/submit-all`, { answers: [] });
-      completed = true;
       toast.success(
         automatic
           ? 'Time expired — your saved answers have been submitted for teacher grading.'
@@ -717,18 +1043,14 @@ const QuizTakePage = () => {
     } catch (error: any) {
       const message = apiErrorMessage(error, 'Failed to submit exam. Please try again or contact your teacher.');
       if (error?.response?.status === 409 && /already submitted|no longer active/i.test(message)) {
-        completed = true;
         navigateToResults();
         return;
       }
       toast.error(message);
-    } finally {
-      if (!completed) {
-        submittingRef.current = false;
-        setSubmitting(false);
-      }
+      submittingRef.current = false;
+      setSubmitting(false);
     }
-  }, [attemptId, flushPendingAnswerWrites, navigateToResults]);
+  }, [attemptId, flushShortAnswer, navigateToResults]);
 
   const handleAutoNext = useCallback(async () => {
     const data = quizDataRef.current;
@@ -743,11 +1065,13 @@ const QuizTakePage = () => {
     // authoritative and an unanswered short answer must never prevent timeout.
     await flushShortAnswer(index);
     if (data.quiz.timingMode === 'overall') {
+      setTimeExpired(true);
       toast.error('Exam time is up. Submitting your saved answers for teacher grading...', { duration: 3000 });
       await handleSubmitQuiz(true);
       return;
     }
     if (index === data.quiz.questions.length - 1) {
+      setTimeExpired(true);
       toast.error('Time is up for the last question. Submitting exam for teacher grading...', { duration: 3000 });
       await handleSubmitQuiz(true);
       return;
@@ -811,11 +1135,6 @@ const QuizTakePage = () => {
     void moveToQuestion(targetIndex);
   };
 
-  const retryFailedAnswer = () => {
-    for (const failed of failedAnswersRef.current.values()) {
-      void persistAnswer({ ...failed, selectedAnswer: selectedAnswersRef.current[failed.questionIndex] ?? failed.selectedAnswer });
-    }
-  };
 
   const handleFaceViolation = useCallback((kind: 'face_away' | 'no_face') => {
     void reportViolation(createViolationPayload(
@@ -851,7 +1170,11 @@ const QuizTakePage = () => {
   const currentQuestion = quizData.quiz.questions[currentQuestionIndex];
   const totalQuestions  = quizData.quiz.questions.length;
   const answeredCount   = Object.values(selectedAnswers).filter(answer => typeof answer === 'number' ? answer >= 0 : answer.trim().length > 0).length;
-  const canAnswer = !submitting && !activatingQuestion && !activationError && secureModeReady
+  const rejectedQuestionNumbers = (syncState?.rejected ?? [])
+    .map(answer => quizData.quiz.questions.findIndex(question => question._id === answer.questionId) + 1)
+    .filter(number => number > 0)
+    .sort((a, b) => a - b);
+  const canAnswer = !submitting && !activatingQuestion && !activationError && !waitingForConnection && secureModeReady
     && !!activeDeadline && Date.parse(activeDeadline) > Date.now() + serverClockOffsetMs && timeLeft > 0;
 
   return (
@@ -928,6 +1251,17 @@ const QuizTakePage = () => {
               style={{ width: `${((currentQuestionIndex + 1) / totalQuestions) * 100}%` }}
             />
           </div>
+          <ExamSyncStatus
+            online={online}
+            savingLocally={savingLocally}
+            sync={syncState}
+            timeExpired={timeExpired || (quizData.quiz.timingMode === 'overall' && !!activeDeadline && timeLeft === 0)}
+            submitting={submitting}
+            storageDurable={storageDurable}
+            otherTabOpen={otherTabOpen}
+            now={statusNow}
+            onRetry={() => void syncRef.current?.retryNow()}
+          />
         </div>
       </div>
 
@@ -939,11 +1273,13 @@ const QuizTakePage = () => {
         </div>}
         {answerWriteError && <div role="alert" className="mb-4 rounded border border-amber-300 bg-amber-50 p-4 text-amber-900">
           <p>{answerWriteError} Expired answers cannot be changed; only saved answers will be graded.</p>
-          <button type="button" disabled={!!savingQuestionId || submitting} onClick={retryFailedAnswer} className="mt-2 mr-4 underline focus-visible:ring-2 disabled:opacity-50">Retry unsaved answers</button>
-          <button type="button" disabled={!!savingQuestionId || submitting} onClick={() => setLoadRetry(value => value + 1)} className="mt-2 underline focus-visible:ring-2 disabled:opacity-50">Discard unsaved edits and reload</button>
         </div>}
-        <p role="status" className="mb-3 text-sm text-gray-700">
-          {activatingQuestion ? 'Loading the original question deadline…' : savingQuestionId ? 'Saving answer…' : activeDeadline && timeLeft === 0 ? 'This question has expired. Its saved answer is locked.' : 'Answers are saved to the server as you answer.'}
+        {rejectedQuestionNumbers.length > 0 && <div className="mb-4 rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          {rejectedQuestionNumbers.length === 1 ? 'An answer' : 'Some answers'} reached the server after the time had ended and {rejectedQuestionNumbers.length === 1 ? 'was' : 'were'} not accepted
+          (question {rejectedQuestionNumbers.join(', ')}). Only answers the server accepted in time are graded.
+        </div>}
+        <p className="mb-3 text-sm text-gray-700">
+          {activatingQuestion && !waitingForConnection ? 'Loading the original question deadline…' : activeDeadline && timeLeft === 0 ? 'This question has expired. Its saved answer is locked.' : 'Answers are saved on this device first, then sent to the server.'}
         </p>
         <div className="bg-white rounded-xl shadow-sm border p-6">
           <div className="mb-6 flex flex-wrap items-center gap-2">
@@ -963,6 +1299,15 @@ const QuizTakePage = () => {
             </span>
           </div>
 
+          {waitingForConnection ? (
+            <div role="status" className="rounded-lg border border-sky-200 bg-sky-50 p-4 text-sm text-sky-900">
+              <p className="font-medium">Waiting for the connection to open this question.</p>
+              <p className="mt-1">
+                This question&apos;s timer starts only when the server opens it, so you are not losing any time.
+                It opens automatically as soon as the connection returns. Your earlier answers are saved on this device.
+              </p>
+            </div>
+          ) : (<>
           <h2 className="text-xl font-medium text-gray-900 mb-6">
             {currentQuestion.text}
           </h2>
@@ -1006,6 +1351,7 @@ const QuizTakePage = () => {
               ))}
             </div>
           )}
+          </>)}
         </div>
 
         {/* Proctoring notice */}

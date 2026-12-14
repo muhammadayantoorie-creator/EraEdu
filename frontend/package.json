@@ -14,6 +14,8 @@
     "test:submissions": "node --experimental-strip-types --test verification/submissionView.test.mjs verification/adminLearningView.test.mjs verification/errorMessage.test.mjs",
     "test:hosting": "node --test verification/hostingRoutes.test.mjs",
     "test:session": "node --test verification/sessionAccount.test.mjs",
+    "test:exam-offline": "node --experimental-strip-types --test verification/examOffline.test.mjs",
+    "test:exam-offline:browser": "node verification/examOffline.browser.cjs",
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "preview": "vite preview"
   },
