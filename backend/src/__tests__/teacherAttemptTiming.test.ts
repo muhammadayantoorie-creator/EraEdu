@@ -185,6 +185,77 @@ describe('teacher attempt timing service boundary', () => {
   });
 });
 
+describe('offline answer sync versioning', () => {
+  beforeEach(() => {
+    mockFrom.mockReset();
+    mockRpc.mockReset();
+    mockAssertStudentEmailPolicy.mockReset().mockResolvedValue(undefined);
+  });
+
+  const q0 = `${quizId}-q0`;
+
+  it('sends the client sequence to the database and reports the confirmed version', async () => {
+    const attempt = snapshotAttempt();
+    setupAttemptLookup(attempt);
+    const stored = snapshotAttempt({
+      teacher_question_state: {
+        [q0]: { ...(attempt.teacher_question_state as any)[q0], answerSeq: 12 },
+      },
+    });
+    mockRpc.mockResolvedValue({ data: stored, error: null });
+
+    const result = await quizService.saveTeacherAttemptAnswer(attemptId, studentId, q0, 0, 12);
+
+    expect(mockRpc).toHaveBeenCalledWith('teacher_attempt_action', expect.objectContaining({
+      p_action: 'answer',
+      p_answers: [expect.objectContaining({ questionId: q0, clientSeq: 12 })],
+    }));
+    expect(result).toMatchObject({ saved: true, questionId: q0, confirmedSeq: 12 });
+  });
+
+  it('reports a newer confirmed version when an older update was ignored', async () => {
+    setupAttemptLookup(snapshotAttempt());
+    const stored = snapshotAttempt({
+      teacher_question_state: { [q0]: { activatedAt: isoActivated, deadlineAt: isoDeadline, answerSeq: 30 } },
+    });
+    mockRpc.mockResolvedValue({ data: stored, error: null });
+
+    const result = await quizService.saveTeacherAttemptAnswer(attemptId, studentId, q0, 1, 7);
+    expect(result.confirmedSeq).toBe(30);
+  });
+
+  it('keeps the legacy request shape when no client sequence is sent', async () => {
+    setupAttemptLookup(snapshotAttempt());
+    mockRpc.mockResolvedValue({ data: snapshotAttempt(), error: null });
+
+    const result = await quizService.saveTeacherAttemptAnswer(attemptId, studentId, q0, 0);
+    const sent = mockRpc.mock.calls[0][1].p_answers[0];
+    expect(sent).not.toHaveProperty('clientSeq');
+    expect(result.confirmedSeq).toBeNull();
+  });
+
+  it.each([-1, 1.5, Number.MAX_SAFE_INTEGER, Number.NaN])('rejects an invalid client sequence %p before touching the database', async seq => {
+    setupAttemptLookup(snapshotAttempt());
+    await expect(quizService.saveTeacherAttemptAnswer(attemptId, studentId, q0, 0, seq)).rejects.toMatchObject({ statusCode: 400 });
+    expect(mockRpc).not.toHaveBeenCalled();
+  });
+
+  it('returns confirmed answer versions with the active attempt so a recovered browser never reuses an old sequence', async () => {
+    const attempt = snapshotAttempt({
+      teacher_question_state: {
+        [q0]: { activatedAt: isoActivated, deadlineAt: isoDeadline, answerSeq: 44,
+          answer: { questionId: q0, selectedAnswer: 2, isCorrect: null, questionType: 'multipleChoice', answerVersion: 2 } },
+      },
+    });
+    mockRpc.mockResolvedValue({ data: attempt, error: null });
+
+    const result = await quizService.getActiveTeacherAttempt(attemptId, studentId);
+    if (!('answerVersions' in result)) throw new Error('Expected an active attempt');
+    expect(result.answerVersions).toEqual({ [q0]: 44 });
+    expect(JSON.stringify(result)).not.toContain('correctAnswer');
+  });
+});
+
 describe('review ownership follows the live teacher assignment', () => {
   beforeEach(() => {
     mockFrom.mockReset();

@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { quizService } from '../services/quizService';
+import { isValidClientAnswerSeq, quizService } from '../services/quizService';
 import { asyncHandler } from '../middleware/errorHandler';
 
 // Teacher endpoints
@@ -123,9 +123,20 @@ export const activateTeacherAttemptQuestion = asyncHandler(async (req: Request, 
 
 export const saveTeacherAttemptAnswer = asyncHandler(async (req: Request, res: Response) => {
   const userId = req.user!._id.toString();
-  const { questionId, selectedAnswer } = req.body;
+  const { questionId, selectedAnswer, clientSeq, clientUpdateId } = req.body;
   if (typeof questionId !== 'string' || (typeof selectedAnswer !== 'number' && typeof selectedAnswer !== 'string')) {
     res.status(400).json({ success: false, error: { message: 'questionId and selectedAnswer are required' } });
+    return;
+  }
+  // Optional offline-sync fields. clientUpdateId only identifies the request
+  // for the client; ordering comes from clientSeq, and timing always comes
+  // from the server clock, never from the browser.
+  if (clientSeq !== undefined && !isValidClientAnswerSeq(clientSeq)) {
+    res.status(400).json({ success: false, error: { message: 'Answer version must be a whole number' } });
+    return;
+  }
+  if (clientUpdateId !== undefined && (typeof clientUpdateId !== 'string' || !/^[A-Za-z0-9-]{8,64}$/.test(clientUpdateId))) {
+    res.status(400).json({ success: false, error: { message: 'Invalid answer update ID' } });
     return;
   }
   const result = await quizService.saveTeacherAttemptAnswer(
@@ -133,6 +144,7 @@ export const saveTeacherAttemptAnswer = asyncHandler(async (req: Request, res: R
     userId,
     questionId,
     selectedAnswer,
+    clientSeq,
   );
   res.status(200).json({ success: true, data: result });
 });

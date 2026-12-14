@@ -12,6 +12,7 @@ import { DashboardLayout } from './components/shared';
 
 // Route Guards
 import { StudentRoute, TeacherRoute, AdminRoute } from './components/routes';
+import ExamTakeRoute from './components/routes/ExamTakeRoute';
 
 // Lazy-loaded pages to reduce initial bundle size
 const LandingPage = lazy(() => import('./pages/LandingPage'));
@@ -222,8 +223,9 @@ function App() {
         <Route path="/quiz/start/:topicId" element={<QuizStartPage />} />
         <Route path="/quiz/:quizId/attempt/:attemptId" element={<QuizPage />} />
         <Route path="/quiz/access-by-code" element={<AccessByCodePage />} />
-        <Route path="/quiz/take/:attemptId" element={<QuizTakePage />} />
       </Route>
+      {/* Same student-only rules; also reopens a saved exam copy while offline. */}
+      <Route path="/quiz/take/:attemptId" element={<ExamTakeRoute><QuizTakePage /></ExamTakeRoute>} />
 
       {/* Reviewing student results remains available to authorized staff. */}
       <Route path="/quiz/results/:attemptId" element={
