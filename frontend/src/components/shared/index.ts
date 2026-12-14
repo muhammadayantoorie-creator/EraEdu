@@ -9,3 +9,4 @@ export { default as QuizOpeningConfirmationModal } from './QuizOpeningConfirmati
 export { default as PostQuizFeedbackModal } from './PostQuizFeedbackModal';
 export type { QuizOpeningDetails } from './QuizOpeningConfirmationModal';
 export type { SidebarItem } from './RoleSidebar';
+export { default as DurationInput } from './DurationInput';
