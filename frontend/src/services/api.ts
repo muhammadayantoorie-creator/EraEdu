@@ -18,14 +18,21 @@ const normalizeApiBaseUrl = (value?: string) => {
   return trimmed.endsWith('/api') ? trimmed : `${trimmed}/api`;
 };
 
+// On Vercel, frontend/vercel.json proxies /api to the backend. Calling it
+// same-origin keeps the session cookie first-party: *.vercel.app is a public
+// suffix, so a cookie set by a different *.vercel.app backend is third-party
+// and is dropped by Safari, Brave, Chrome Incognito, and Chrome with
+// third-party cookies blocked (every request after sign-in then fails 401).
+const isVercelHostedFrontend = () =>
+  typeof window !== 'undefined' && /\.vercel\.app$/i.test(window.location.hostname);
+
 // Create axios instance
 const api = axios.create({
   // In dev we proxy /api -> http://localhost:5000 via vite.config.ts.
-  // In production VITE_API_URL should point to the deployed backend. Falling
-  // back to same-origin keeps previews deterministic instead of contacting a
-  // stale third-party deployment.
-  baseURL: normalizeApiBaseUrl(import.meta.env.VITE_API_URL)
-    ?? '/api',
+  // Elsewhere (e.g. GitHub Pages) VITE_API_URL points to the deployed backend.
+  baseURL: isVercelHostedFrontend()
+    ? '/api'
+    : normalizeApiBaseUrl(import.meta.env.VITE_API_URL) ?? '/api',
   headers: {
     'Content-Type': 'application/json',
   },

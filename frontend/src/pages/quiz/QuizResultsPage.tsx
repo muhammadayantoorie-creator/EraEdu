@@ -62,7 +62,7 @@ const QuizResultsPage: React.FC = () => {
             <h2 className="mt-4 text-2xl font-bold text-ink-900">Awaiting teacher grading</h2>
             <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-ink-500">
               {isStudent
-                ? 'Your submission was received successfully. No questions are auto-graded — your total marks and per-question marks will appear here once your teacher finishes grading.'
+                ? 'Your submission was received successfully. Your total marks and per-question marks will appear here only after your teacher has reviewed every question.'
                 : 'This student submission is awaiting manual teacher grading.'}
             </p>
             <Link to="/dashboard" className="mt-7 inline-flex rounded-xl bg-primary-700 px-5 py-3 text-sm font-semibold text-white shadow-soft transition hover:bg-primary-800">Back to Dashboard</Link>

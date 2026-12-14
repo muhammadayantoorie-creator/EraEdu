@@ -156,7 +156,7 @@ const TeacherQuizResultsPage = () => {
               {isStudent ? (
                 <>
                   Your exam has been submitted and sent to your teacher for manual grading.
-                  No questions are auto-graded — your total marks and question-by-question marks will appear here once your teacher finishes grading.
+                  Your total marks and question-by-question marks will appear here only after your teacher has reviewed every question.
                 </>
               ) : (
                 <>
