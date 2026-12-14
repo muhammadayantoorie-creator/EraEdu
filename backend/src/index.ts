@@ -4,6 +4,7 @@ import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import pinoHttp from 'pino-http';
+import jwt from 'jsonwebtoken';
 import { config } from './config/environment';
 import { connectDatabase } from './config/database';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
@@ -77,7 +78,33 @@ app.use(pinoHttp({
 // ---------------------------------------------------------------------------
 // Rate limiting
 // ---------------------------------------------------------------------------
+// The Vercel frontend reaches this API through a same-origin rewrite, so
+// req.ip may be a shared proxy address rather than the student's own IP.
+// Keys therefore never rely on the IP alone: sign-in style routes count per
+// IP + account identifier, and signed-in routes count per user. One student's
+// attempts can then never lock a whole class out of the platform.
+const clientIp = (req: express.Request) => req.ip || 'unknown';
+const accountAttemptKey = (req: express.Request) => {
+  const body = (req.body && typeof req.body === 'object') ? req.body : {};
+  const identifier = typeof body.email === 'string' ? body.email.trim().toLowerCase()
+    : typeof body.tempToken === 'string' ? `temp:${body.tempToken.slice(-32)}`
+    : typeof body.token === 'string' ? `reset:${body.token.slice(-32)}`
+    : '';
+  return `${clientIp(req)}|${identifier.slice(0, 254)}`;
+};
+const sessionUserKey = (req: express.Request) => {
+  const token = req.headers.authorization?.match(/^Bearer\s+(\S+)$/i)?.[1] || req.cookies?.eraedu_session;
+  if (token) {
+    try {
+      const decoded = jwt.verify(token, config.jwtSecret);
+      if (typeof decoded === 'object' && typeof decoded.id === 'string' && decoded.id) return `user:${decoded.id}`;
+    } catch { /* Fall back to the IP for an invalid or expired session. */ }
+  }
+  return `ip:${clientIp(req)}`;
+};
+
 const authLoginLimiter = rateLimit({
+  keyGenerator: accountAttemptKey,
   windowMs: 15 * 60 * 1000,
   max: 20,
   standardHeaders: true,
@@ -86,6 +113,7 @@ const authLoginLimiter = rateLimit({
 });
 
 const faceVerifyLimiter = rateLimit({
+  keyGenerator: accountAttemptKey,
   windowMs: 15 * 60 * 1000,
   max: 10,
   standardHeaders: true,
@@ -94,6 +122,7 @@ const faceVerifyLimiter = rateLimit({
 });
 
 const passwordResetLimiter = rateLimit({
+  keyGenerator: accountAttemptKey,
   windowMs: 60 * 60 * 1000,
   max: 5,
   standardHeaders: true,
@@ -102,6 +131,7 @@ const passwordResetLimiter = rateLimit({
 });
 
 const registrationLimiter = rateLimit({
+  keyGenerator: accountAttemptKey,
   windowMs: 60 * 60 * 1000,
   max: 10,
   standardHeaders: true,
@@ -110,6 +140,7 @@ const registrationLimiter = rateLimit({
 });
 
 const aiLimiter = rateLimit({
+  keyGenerator: sessionUserKey,
   windowMs: 60 * 1000,
   max: 20,
   standardHeaders: true,
@@ -122,7 +153,7 @@ const violationLimiter = rateLimit({
   max: 120,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => (req as any).user?._id || req.ip || 'unknown',
+  keyGenerator: sessionUserKey,
   message: { success: false, error: { message: 'Violation report rate limit exceeded.' } },
 });
 
