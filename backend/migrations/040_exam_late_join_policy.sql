@@ -51,194 +51,93 @@ BEGIN
   END IF;
 END $$;
 
-CREATE OR REPLACE FUNCTION public.start_teacher_attempt(p_student_id uuid, p_quiz_id uuid)
- RETURNS jsonb
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO 'public'
-AS $function$
+-- start_teacher_attempt: patched in place (like 038/039), not restated, so
+-- each database keeps the rest of its deployed definition (for example its
+-- course-publication rule). Only single-line targets are used, so the patch
+-- also works on definitions stored with Windows line endings.
+DO $migration$
 DECLARE
-  v_quiz public.teacher_quizzes;
-  v_attempt public.quiz_attempts;
-  v_now timestamptz;
-  v_window_seconds integer;
-  v_scheduled_end timestamptz;
-  v_overall_deadline timestamptz;
-  v_attempt_deadline timestamptz;
-  v_common_deadline boolean;
-  v_has_active boolean;
-  v_course_published boolean;
-  v_max_score integer;
+  v_def text;
+  v_count integer;
+  v_declare constant text := 'DECLARE';
+  v_insert constant text := 'INSERT INTO public.quiz_attempts (';
+  v_snapshot_old constant text := 'to_jsonb(v_quiz), ''{}''::jsonb';
+  v_snapshot_new constant text := 'to_jsonb(v_quiz) || jsonb_build_object(''late_join_policy'', CASE WHEN v040_common THEN ''common_deadline'' ELSE ''full_duration'' END, ''attempt_deadline_at'', v040_deadline), ''{}''::jsonb';
+  -- Present only in definitions that already end a scheduled exam at its
+  -- common deadline; with Full Duration that common end must not apply.
+  v_end_old constant text := 'v_scheduled_end := v_quiz.scheduled_start + make_interval(secs => v_window_seconds);';
+  v_end_new constant text := 'IF COALESCE(v_quiz.late_join_policy, ''common_deadline'') <> ''full_duration'' THEN v_scheduled_end := v_quiz.scheduled_start + make_interval(secs => v_window_seconds); END IF;';
+  v_block constant text :=
+       '-- Migration 040: joining window and this attempt''s own deadline.' || chr(10)
+    || '  v040_common := COALESCE(v_quiz.late_join_policy, ''common_deadline'') <> ''full_duration'';' || chr(10)
+    || '  IF v_quiz.time_limit IS NOT NULL AND v_quiz.time_limit > 0 THEN v040_window := v_quiz.time_limit * 60; ELSE'
+    || ' SELECT GREATEST(60, COALESCE(SUM(CASE WHEN (q ->> ''timeLimit'') ~ ''^[0-9]{1,5}$'' AND (q ->> ''timeLimit'')::integer BETWEEN 1 AND 86400'
+    || ' THEN (q ->> ''timeLimit'')::integer ELSE 60 END)::integer, 1800)) INTO v040_window FROM jsonb_array_elements(v_quiz.questions) AS q; END IF;' || chr(10)
+    || '  SELECT EXISTS (SELECT 1 FROM public.quiz_attempts WHERE user_id = p_student_id AND quiz_id = p_quiz_id AND topic_id IS NULL AND status = ''in-progress'') INTO v040_active;' || chr(10)
+    || '  IF NOT v040_active AND v_quiz.join_deadline IS NOT NULL AND v_now > v_quiz.join_deadline THEN RAISE EXCEPTION ''Joining period has ended''; END IF;' || chr(10)
+    || '  v040_deadline := LEAST(v_now + make_interval(secs => v040_window), CASE WHEN v040_common AND v_quiz.scheduled_start IS NOT NULL'
+    || ' THEN v_quiz.scheduled_start + make_interval(secs => v040_window) ELSE ''infinity''::timestamptz END);' || chr(10)
+    || '  ';
 BEGIN
-  PERFORM pg_advisory_xact_lock(
-    hashtext(p_student_id::text),
-    hashtext(p_quiz_id::text)
-  );
-
-  IF NOT EXISTS (
-    SELECT 1 FROM public.users
-    WHERE id = p_student_id AND role = 'student' AND COALESCE(is_suspended, false) = false
-  ) THEN
-    RAISE EXCEPTION 'Student account is unavailable';
+  v_def := pg_get_functiondef('public.start_teacher_attempt(uuid,uuid)'::regprocedure);
+  IF position('attempt_deadline_at' IN v_def) > 0 THEN
+    RAISE NOTICE 'start_teacher_attempt already stores the attempt deadline';
+    RETURN;
   END IF;
-
-  SELECT * INTO v_quiz
-  FROM public.teacher_quizzes
-  WHERE id = p_quiz_id
-  FOR UPDATE;
-  IF NOT FOUND OR v_quiz.is_active IS NOT TRUE THEN
-    RAISE EXCEPTION 'Exam is unavailable';
-  END IF;
-
-  v_now := clock_timestamp();
-  IF v_quiz.scheduled_start IS NOT NULL AND v_quiz.scheduled_start > v_now THEN
-    RAISE EXCEPTION 'Exam has not started';
-  END IF;
-  IF jsonb_typeof(v_quiz.questions) IS DISTINCT FROM 'array' OR jsonb_array_length(v_quiz.questions) = 0 THEN
-    RAISE EXCEPTION 'Exam has no questions';
-  END IF;
-
-  IF v_quiz.time_limit IS NOT NULL AND v_quiz.time_limit > 0 THEN
-    v_window_seconds := v_quiz.time_limit * 60;
-  ELSE
-    SELECT GREATEST(60, COALESCE(SUM(
-      CASE
-        WHEN (q ->> 'timeLimit') ~ '^[0-9]{1,5}$' AND (q ->> 'timeLimit')::integer BETWEEN 1 AND 86400
-        THEN (q ->> 'timeLimit')::integer
-        ELSE 60
-      END
-    )::integer, 1800))
-    INTO v_window_seconds
-    FROM jsonb_array_elements(v_quiz.questions) AS q;
-  END IF;
-
-  v_common_deadline := COALESCE(v_quiz.late_join_policy, 'common_deadline') <> 'full_duration';
-  IF v_quiz.scheduled_start IS NOT NULL AND v_common_deadline THEN
-    v_scheduled_end := v_quiz.scheduled_start + make_interval(secs => v_window_seconds);
-  END IF;
-
-  SELECT EXISTS (
-    SELECT 1 FROM public.quiz_attempts
-    WHERE user_id = p_student_id AND quiz_id = p_quiz_id
-      AND topic_id IS NULL AND status = 'in-progress'
-  ) INTO v_has_active;
-
-  IF EXISTS (
-    SELECT 1 FROM public.quiz_attempts
-    WHERE user_id = p_student_id AND quiz_id = p_quiz_id
-      AND topic_id IS NULL AND status = 'completed'
-  ) THEN
-    RAISE EXCEPTION 'You have already submitted this exam';
-  END IF;
-
-  IF v_quiz.course_id IS NOT NULL THEN
-    SELECT course_row.is_published
-    INTO v_course_published
-    FROM public.courses course_row
-    JOIN public.enrollments enrollment ON enrollment.course_id = course_row.id
-    WHERE course_row.id = v_quiz.course_id
-      AND enrollment.user_id = p_student_id;
-
-    IF NOT FOUND THEN
-      RAISE EXCEPTION 'Course access is unavailable';
+  FOREACH v_count IN ARRAY ARRAY[
+    (length(v_def) - length(replace(v_def, v_declare, ''))) / length(v_declare),
+    (length(v_def) - length(replace(v_def, v_insert, ''))) / length(v_insert),
+    (length(v_def) - length(replace(v_def, v_snapshot_old, ''))) / length(v_snapshot_old)
+  ] LOOP
+    IF v_count <> 1 THEN
+      RAISE EXCEPTION 'start_teacher_attempt does not match the expected definition; apply the late-join change manually';
     END IF;
-
-    IF v_course_published IS DISTINCT FROM true AND NOT v_has_active THEN
-      RAISE EXCEPTION 'Course is not published';
-    END IF;
+  END LOOP;
+  IF (length(v_def) - length(replace(v_def, v_end_old, ''))) / length(v_end_old) > 1 THEN
+    RAISE EXCEPTION 'start_teacher_attempt does not match the expected definition; apply the late-join change manually';
   END IF;
+  v_def := replace(v_def, v_declare, 'DECLARE' || chr(10) || '  v040_window integer; v040_common boolean; v040_active boolean; v040_deadline timestamptz;');
+  v_def := replace(v_def, v_insert, v_block || v_insert);
+  v_def := replace(v_def, v_snapshot_old, v_snapshot_new);
+  v_def := replace(v_def, v_end_old, v_end_new);
+  EXECUTE v_def;
+END
+$migration$;
 
-  -- Joining window: only new attempts are refused. A started attempt always
-  -- resumes and ends at its own stored deadline.
-  IF NOT v_has_active AND v_quiz.join_deadline IS NOT NULL AND v_now > v_quiz.join_deadline THEN
-    RAISE EXCEPTION 'Joining period has ended';
-  END IF;
-  IF v_scheduled_end IS NOT NULL AND v_now >= v_scheduled_end AND NOT v_has_active THEN
-    RAISE EXCEPTION 'Exam has expired';
-  END IF;
-
-  SELECT COALESCE(SUM(
-    CASE
-      WHEN (q ->> 'points') ~ '^[0-9]{1,4}$' AND (q ->> 'points')::integer BETWEEN 1 AND 1000
-      THEN (q ->> 'points')::integer
-      ELSE 1
-    END
-  )::integer, jsonb_array_length(v_quiz.questions))
-  INTO v_max_score
-  FROM jsonb_array_elements(v_quiz.questions) AS q;
-
-  -- The deadline of a NEW attempt, on the server clock. Only used if this
-  -- insert creates the attempt; a resumed attempt keeps its stored snapshot.
-  v_attempt_deadline := LEAST(
-    v_now + make_interval(secs => v_window_seconds),
-    COALESCE(v_scheduled_end, 'infinity'::timestamptz)
-  );
-
-  INSERT INTO public.quiz_attempts (
-    user_id, quiz_id, started_at, status, max_score, total_questions,
-    teacher_quiz_snapshot, teacher_question_state
-  ) VALUES (
-    p_student_id, p_quiz_id, v_now, 'in-progress',
-    v_max_score, jsonb_array_length(v_quiz.questions),
-    to_jsonb(v_quiz) || jsonb_build_object(
-      'late_join_policy', CASE WHEN v_common_deadline THEN 'common_deadline' ELSE 'full_duration' END,
-      'attempt_deadline_at', v_attempt_deadline
-    ),
-    '{}'::jsonb
-  )
-  ON CONFLICT (user_id, quiz_id)
-    WHERE topic_id IS NULL AND status = 'in-progress'
-  DO UPDATE SET id = public.quiz_attempts.id
-  RETURNING * INTO v_attempt;
-
-  IF NULLIF(v_attempt.teacher_quiz_snapshot ->> 'attempt_deadline_at', '') IS NOT NULL THEN
-    v_overall_deadline := (v_attempt.teacher_quiz_snapshot ->> 'attempt_deadline_at')::timestamptz;
-  ELSE
-    -- Attempt started before migration 040: previous computation.
-    v_overall_deadline := LEAST(
-      v_attempt.started_at + make_interval(secs => v_window_seconds),
-      COALESCE(v_quiz.scheduled_start + make_interval(secs => v_window_seconds), 'infinity'::timestamptz)
-    );
-  END IF;
-
-  RETURN to_jsonb(v_attempt) || jsonb_build_object(
-    'serverNow', v_now,
-    'overallDeadlineAt', v_overall_deadline
-  );
-END;
-$function$;
-
-REVOKE ALL ON FUNCTION public.start_teacher_attempt(uuid, uuid) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.start_teacher_attempt(uuid, uuid) TO service_role;
-
--- teacher_attempt_action and finalize_expired_teacher_attempts: patch the
--- live definitions in place (like 038/039) so no other drift is overwritten.
--- After their previous deadline computation, a stored attempt deadline wins.
+-- teacher_attempt_action and finalize_expired_teacher_attempts: also patched
+-- in place. After their previous deadline computation, the stored attempt
+-- deadline wins, never later than the attempt's start + exam duration.
 DO $migration$
 DECLARE
   v_def text;
   v_target constant text := 'IF v_overall_deadline IS NOT NULL AND v_now >= v_overall_deadline THEN';
   v_fn text;
-  v_snapshot text;
+  v_row text;
+  v_old text;
+  v_new text;
 BEGIN
   FOREACH v_fn IN ARRAY ARRAY[
     'public.teacher_attempt_action(uuid,uuid,text,text,jsonb)',
     'public.finalize_expired_teacher_attempts(uuid[],uuid)'
   ] LOOP
+    v_row := CASE WHEN v_fn LIKE '%teacher_attempt_action%' THEN 'v_attempt' ELSE 'v_rec' END;
+    -- The stored deadline, never later than this attempt's start + duration.
+    v_new := 'IF NULLIF(' || v_row || '.teacher_quiz_snapshot ->> ''attempt_deadline_at'', '''') IS NOT NULL THEN BEGIN v_overall_deadline := LEAST((' || v_row || '.teacher_quiz_snapshot ->> ''attempt_deadline_at'')::timestamptz, ' || v_row || '.started_at + make_interval(secs => v_window_seconds)); EXCEPTION WHEN OTHERS THEN NULL; END; END IF; ';
+    -- First form of this patch (applied once to production before review).
+    v_old := 'IF NULLIF(' || v_row || '.teacher_quiz_snapshot ->> ''attempt_deadline_at'', '''') IS NOT NULL THEN BEGIN v_overall_deadline := (' || v_row || '.teacher_quiz_snapshot ->> ''attempt_deadline_at'')::timestamptz; EXCEPTION WHEN OTHERS THEN NULL; END; END IF; ';
     v_def := pg_get_functiondef(v_fn::regprocedure);
-    IF position('attempt_deadline_at' IN v_def) > 0 THEN
+    IF position(v_new IN v_def) > 0 THEN
       RAISE NOTICE '% already uses the stored attempt deadline', v_fn;
+      CONTINUE;
+    END IF;
+    IF position(v_old IN v_def) > 0 THEN
+      EXECUTE replace(v_def, v_old, v_new);
       CONTINUE;
     END IF;
     IF (length(v_def) - length(replace(v_def, v_target, ''))) / length(v_target) <> 1 THEN
       RAISE EXCEPTION '% does not match the expected definition; apply the late-join change manually', v_fn;
     END IF;
-    v_snapshot := CASE WHEN v_fn LIKE '%teacher_attempt_action%'
-      THEN 'v_attempt.teacher_quiz_snapshot' ELSE 'v_rec.teacher_quiz_snapshot' END;
-    v_def := replace(v_def, v_target,
-      'IF NULLIF(' || v_snapshot || ' ->> ''attempt_deadline_at'', '''') IS NOT NULL THEN BEGIN v_overall_deadline := (' || v_snapshot || ' ->> ''attempt_deadline_at'')::timestamptz; EXCEPTION WHEN OTHERS THEN NULL; END; END IF; '
-      || v_target);
-    EXECUTE v_def;
+    EXECUTE replace(v_def, v_target, v_new || v_target);
   END LOOP;
 END
 $migration$;

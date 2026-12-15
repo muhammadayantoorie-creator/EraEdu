@@ -800,10 +800,10 @@ export async function finalizeExpiredTeacherAttempts(options: {
 
       const deadlines: number[] = [];
       const storedDeadline = snapshot.attempt_deadline_at ? Date.parse(snapshot.attempt_deadline_at) : NaN;
-      if (!Number.isNaN(storedDeadline)) {
-        // Migration 040: the attempt's own deadline, fixed when it started.
-        deadlines.push(storedDeadline);
-      } else if (row.started_at && !Number.isNaN(Date.parse(row.started_at))) {
+      // Migration 040: the attempt's own deadline, fixed when it started,
+      // never later than its start + duration.
+      if (!Number.isNaN(storedDeadline)) deadlines.push(storedDeadline);
+      if (row.started_at && !Number.isNaN(Date.parse(row.started_at))) {
         deadlines.push(Date.parse(row.started_at) + windowMs);
       }
       if (Number.isNaN(storedDeadline) && snapshot.scheduled_start && !Number.isNaN(Date.parse(snapshot.scheduled_start))) {
