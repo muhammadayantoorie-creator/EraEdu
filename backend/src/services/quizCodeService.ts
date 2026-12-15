@@ -1,3 +1,4 @@
+import { examWindowSeconds, lateJoinPolicyFromRow } from './quizService';
 import { supabase } from '../config/supabase';
 import crypto from 'crypto';
 
@@ -105,7 +106,19 @@ export const quizCodeService = {
     // Let the join screen clearly show a completed submission instead of
     // offering a second attempt. startQuizByCode enforces this again.
     let completedAttemptId: string | null = null;
+    let hasActiveAttempt = false;
     if (userId && userRole === 'student') {
+      // A student who already started may always resume, even after joining
+      // closes; their attempt ends at its own stored deadline.
+      const { data: activeAttempt, error: activeError } = await supabase
+        .from('quiz_attempts')
+        .select('id')
+        .eq('user_id', userId)
+        .eq('quiz_id', quiz.id)
+        .eq('status', 'in-progress')
+        .maybeSingle();
+      if (activeError) throw new Error(activeError.message);
+      hasActiveAttempt = Boolean(activeAttempt);
       const { data: completedAttempt, error: attemptError } = await supabase
         .from('quiz_attempts')
         .select('id')
@@ -136,16 +149,21 @@ export const quizCodeService = {
       courseTitle = course?.title || courseTitle;
     }
 
-    // Calculate expiry time if scheduled
-    let expiresAt = null;
-    let isExpired = false;
-    
-    if (quiz.scheduled_start) {
-      const scheduledTime = new Date(quiz.scheduled_start);
-      const timeLimit = quiz.time_limit || 30;
-      expiresAt = new Date(scheduledTime.getTime() + timeLimit * 60 * 1000).toISOString();
-      isExpired = new Date() > new Date(expiresAt);
-    }
+    // When new attempts stop being accepted (start_teacher_attempt enforces
+    // the same rule): the teacher's last joining time and, with a common
+    // deadline, the exam end (scheduled start + duration), whichever is first.
+    const latePolicy = lateJoinPolicyFromRow(quiz);
+    const durationMinutes = Math.ceil(examWindowSeconds(quiz.time_limit, quiz.questions) / 60);
+    const startMs = quiz.scheduled_start ? Date.parse(quiz.scheduled_start) : NaN;
+    const examEndsAt = !Number.isNaN(startMs) && latePolicy === 'commonDeadline'
+      ? new Date(startMs + examWindowSeconds(quiz.time_limit, quiz.questions) * 1000).toISOString()
+      : null;
+    const joinDeadline: string | null = quiz.join_deadline ?? null;
+    const closingTimes = [joinDeadline, examEndsAt]
+      .filter((value): value is string => Boolean(value) && !Number.isNaN(Date.parse(value as string)))
+      .map((value) => Date.parse(value));
+    const expiresAt = closingTimes.length ? new Date(Math.min(...closingTimes)).toISOString() : null;
+    const isExpired = !hasActiveAttempt && expiresAt !== null && Date.now() > Date.parse(expiresAt);
 
     const totalPoints = Array.isArray(quiz.questions)
       ? quiz.questions.reduce((sum: number, q: any) => {
@@ -166,8 +184,14 @@ export const quizCodeService = {
         totalPoints,
         scheduledStart: quiz.scheduled_start,
         cameraMonitoring: quiz.camera_monitoring !== false,
-        expiresAt,
+        // expiresAt: when joining closes (kept under its old name for clients).
+        expiresAt: hasActiveAttempt ? null : expiresAt,
         isExpired,
+        latePolicy,
+        joinDeadline,
+        examEndsAt,
+        durationMinutes,
+        hasActiveAttempt,
         alreadySubmitted: Boolean(completedAttemptId),
         completedAttemptId,
       },

@@ -4,7 +4,7 @@ import { asyncHandler } from '../middleware/errorHandler';
 
 // Teacher endpoints
 export const createQuiz = asyncHandler(async (req: Request, res: Response) => {
-  const { title, description, timeLimit, timingMode, scheduledStart, questions, bankQuestionIds, courseId, cameraMonitoring, violationLimit } = req.body;
+  const { title, description, timeLimit, timingMode, scheduledStart, latePolicy, joinDeadline, questions, bankQuestionIds, courseId, cameraMonitoring, violationLimit } = req.body;
   const teacherId = req.user!._id.toString();
 
   const quiz = await quizService.createQuiz(teacherId, {
@@ -13,6 +13,8 @@ export const createQuiz = asyncHandler(async (req: Request, res: Response) => {
     timeLimit,
     timingMode,
     scheduledStart,
+    latePolicy,
+    joinDeadline,
     courseId,
     questions,
     bankQuestionIds,
@@ -38,7 +40,7 @@ export const getTeacherQuizzes = asyncHandler(async (req: Request, res: Response
 
 export const updateQuiz = asyncHandler(async (req: Request, res: Response) => {
   const { quizId } = req.params;
-  const { title, description, courseId, timeLimit, timingMode, scheduledStart, questions, cameraMonitoring, violationLimit } = req.body;
+  const { title, description, courseId, timeLimit, timingMode, scheduledStart, latePolicy, joinDeadline, questions, cameraMonitoring, violationLimit } = req.body;
   const teacherId = req.user!._id.toString();
 
   const quiz = await quizService.updateQuiz(quizId, teacherId, {
@@ -48,6 +50,8 @@ export const updateQuiz = asyncHandler(async (req: Request, res: Response) => {
     timeLimit,
     timingMode,
     scheduledStart,
+    latePolicy,
+    joinDeadline,
     questions,
     cameraMonitoring,
     violationLimit,

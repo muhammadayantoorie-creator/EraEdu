@@ -47,6 +47,12 @@ interface QuizData {
   // navigation. 'perQuestion' (default): each question has its own timer.
   timingMode?: ExamTimingMode;
   scheduledStart?: string;
+  // Scheduled exams only. 'commonDeadline' (default): everyone shares the
+  // deadline scheduled start + duration. 'fullDuration': each student gets the
+  // whole duration from their own start. joinDeadline: last moment a new
+  // attempt may start (inclusive); null clears it.
+  latePolicy?: LateJoinPolicy;
+  joinDeadline?: string | null;
   courseId?: string;
   questions: QuizQuestion[];
   bankQuestionIds?: string[];
@@ -59,6 +65,25 @@ export type ExamTimingMode = 'perQuestion' | 'overall';
 // before migration 038 have no value and keep per-question timing.
 export const timingModeFromRow = (row: any): ExamTimingMode =>
   row?.timing_mode === 'overall' ? 'overall' : 'perQuestion';
+
+export type LateJoinPolicy = 'fullDuration' | 'commonDeadline';
+// teacher_quizzes.late_join_policy stores 'full_duration' | 'common_deadline'.
+// Rows from before migration 040 keep the common deadline (old behaviour).
+export const lateJoinPolicyFromRow = (row: any): LateJoinPolicy =>
+  row?.late_join_policy === 'full_duration' ? 'fullDuration' : 'commonDeadline';
+
+// The exam window in seconds, computed exactly like start_teacher_attempt:
+// the exam time limit, or for per-question exams without one the sum of the
+// question timers (60 s for a question without a time).
+export function examWindowSeconds(timeLimitMinutes: unknown, questions: Array<{ timeLimit?: unknown }> | undefined): number {
+  const minutes = Number(timeLimitMinutes);
+  if (Number.isInteger(minutes) && minutes > 0) return minutes * 60;
+  const total = (Array.isArray(questions) ? questions : []).reduce((sum: number, q) => {
+    const sec = Number(q?.timeLimit);
+    return sum + (Number.isInteger(sec) && sec >= 1 && sec <= 86400 ? sec : 60);
+  }, 0);
+  return Math.max(60, total || 1800);
+}
 
 function quizCreationId(teacherId: string, requestKey?: string): string | undefined {
   if (requestKey === undefined) return undefined;
@@ -98,6 +123,7 @@ async function createdQuizResponse(quiz: any) {
     totalMarks: totalQuestionPoints(questions),
     questions, accessCode: quiz.access_code,
     scheduledStart: quiz.scheduled_start, cameraMonitoring: quiz.camera_monitoring !== false,
+    latePolicy: lateJoinPolicyFromRow(quiz), joinDeadline: quiz.join_deadline ?? null,
     violationLimit: quiz.violation_limit ?? 3, createdAt: quiz.created_at,
   };
 }
@@ -121,6 +147,12 @@ function isMissingColumnError(err: any, column: string): boolean {
 function requireExamSettingsSchema(error: any): void {
   if (isMissingColumnError(error, 'timing_mode')) {
     throw Object.assign(new Error('Whole-exam timing is not set up in the database yet. Apply backend/migrations/038_exam_timing_mode.sql before saving this exam.'), { statusCode: 503 });
+  }
+  if (['late_join_policy', 'join_deadline'].some(column => isMissingColumnError(error, column))) {
+    throw Object.assign(new Error('The joining policy is not set up in the database yet. Apply backend/migrations/040_exam_late_join_policy.sql before saving this exam.'), { statusCode: 503 });
+  }
+  if (error?.code === '23514' && /join_deadline/.test(String(error.message || ''))) {
+    throw Object.assign(new Error('The last joining time cannot be before the scheduled start time.'), { statusCode: 400 });
   }
   if (['camera_monitoring', 'course_id', 'violation_limit'].some(column => isMissingColumnError(error, column))) {
     throw Object.assign(new Error('Exam settings storage is unavailable. Apply backend/migrations/016_complete_teacher_quiz_schema.sql before saving this exam.'), { statusCode: 503 });
@@ -529,6 +561,11 @@ type TeacherQuizSnapshot = {
   camera_monitoring?: boolean | null;
   violation_limit?: number | null;
   timing_mode?: string | null;
+  late_join_policy?: string | null;
+  join_deadline?: string | null;
+  // Set by start_teacher_attempt (migration 040): this attempt's own final
+  // deadline, fixed on the server clock when the attempt started.
+  attempt_deadline_at?: string | null;
   questions?: QuizQuestion[];
 };
 
@@ -544,6 +581,9 @@ function teacherAttemptError(error: any): never {
   }
   if (message === 'Exam has not started') {
     throw Object.assign(new Error('This exam has not started yet. Please wait until the scheduled start time.'), { statusCode: 403 });
+  }
+  if (message === 'Joining period has ended') {
+    throw Object.assign(new Error('The joining period for this exam has ended, so new attempts are no longer accepted. Please contact your teacher.'), { statusCode: 409 });
   }
   if (message === 'Exam has expired') {
     throw Object.assign(new Error('This exam has expired and is no longer accepting submissions.'), { statusCode: 409 });
@@ -759,10 +799,14 @@ export async function finalizeExpiredTeacherAttempts(options: {
           }, 0)) * 1000;
 
       const deadlines: number[] = [];
-      if (row.started_at && !Number.isNaN(Date.parse(row.started_at))) {
+      const storedDeadline = snapshot.attempt_deadline_at ? Date.parse(snapshot.attempt_deadline_at) : NaN;
+      if (!Number.isNaN(storedDeadline)) {
+        // Migration 040: the attempt's own deadline, fixed when it started.
+        deadlines.push(storedDeadline);
+      } else if (row.started_at && !Number.isNaN(Date.parse(row.started_at))) {
         deadlines.push(Date.parse(row.started_at) + windowMs);
       }
-      if (snapshot.scheduled_start && !Number.isNaN(Date.parse(snapshot.scheduled_start))) {
+      if (Number.isNaN(storedDeadline) && snapshot.scheduled_start && !Number.isNaN(Date.parse(snapshot.scheduled_start))) {
         deadlines.push(Date.parse(snapshot.scheduled_start) + windowMs);
       }
       if (!deadlines.length || nowMs < Math.min(...deadlines)) continue;
@@ -892,6 +936,33 @@ function topicError(message: string, statusCode: number) {
   return Object.assign(new Error(message), { statusCode });
 }
 
+export function validateJoiningPolicy(data: QuizData) {
+  const err = (m: string) => Object.assign(new Error(m), { statusCode: 400 });
+  if (data.latePolicy !== undefined && data.latePolicy !== null && data.latePolicy !== 'fullDuration' && data.latePolicy !== 'commonDeadline') {
+    throw err('Late-joining policy must be fullDuration or commonDeadline');
+  }
+  const start = data.scheduledStart ? Date.parse(data.scheduledStart) : NaN;
+  if (data.scheduledStart && Number.isNaN(start)) throw err('Scheduled start time is not a valid date');
+  if (data.joinDeadline === undefined || data.joinDeadline === null || data.joinDeadline === '') {
+    if (data.latePolicy === 'fullDuration' && data.scheduledStart) {
+      throw err('Set the last joining time: with Full Duration for Every Student, joining must close at a set time');
+    }
+    return;
+  }
+  if (typeof data.joinDeadline !== 'string' || Number.isNaN(Date.parse(data.joinDeadline))) {
+    throw err('Last joining time is not a valid date');
+  }
+  if (!data.scheduledStart) throw err('Set a scheduled start time before setting a last joining time');
+  const join = Date.parse(data.joinDeadline);
+  if (join < start) throw err('The last joining time cannot be before the scheduled start time');
+  if (data.latePolicy !== 'fullDuration') {
+    const end = start + examWindowSeconds(data.timeLimit, data.questions) * 1000;
+    if (join >= end) {
+      throw err('With a Common Exam Deadline, the last joining time must be before the exam ends (scheduled start + exam duration)');
+    }
+  }
+}
+
 function validateQuizPayload(data: QuizData) {
   const err = (m: string) => Object.assign(new Error(m), { statusCode: 400 });
   if (!data.title || typeof data.title !== 'string' || data.title.trim().length === 0) {
@@ -912,6 +983,7 @@ function validateQuizPayload(data: QuizData) {
   if (data.timingMode === 'overall' && (typeof data.timeLimit !== 'number' || !Number.isInteger(data.timeLimit))) {
     throw err('Set the whole-exam time limit in whole minutes (1 to 600)');
   }
+  validateJoiningPolicy(data);
   if (data.violationLimit !== undefined && (!Number.isInteger(data.violationLimit) || data.violationLimit < 1 || data.violationLimit > 100)) {
     throw err('Violation limit must be a whole number between 1 and 100');
   }
@@ -1104,6 +1176,10 @@ export const quizService = {
       questions,
       access_code: accessCode,
       scheduled_start: data.scheduledStart || null,
+      // Only written when set, so exams still save on a database without
+      // migration 040 unless the teacher uses the new joining options.
+      ...(data.latePolicy === 'fullDuration' ? { late_join_policy: 'full_duration' } : {}),
+      ...(data.joinDeadline ? { join_deadline: data.joinDeadline } : {}),
       is_active: true,
       created_at: new Date(),
       violation_limit: data.violationLimit ?? 3,
@@ -1176,6 +1252,8 @@ export const quizService = {
         questions,
         accessCode: q.access_code,
         scheduledStart: q.scheduled_start,
+        latePolicy: lateJoinPolicyFromRow(q),
+        joinDeadline: q.join_deadline ?? null,
         cameraMonitoring: q.camera_monitoring !== false,
         violationLimit: q.violation_limit ?? 3,
         createdAt: q.created_at,
@@ -1216,6 +1294,12 @@ export const quizService = {
       // Preserve a newly selected date/time and allow a teacher to clear an
       // existing schedule by submitting null from the edit form.
       scheduled_start: data.scheduledStart || null,
+      // Older clients send neither; their edit keeps the stored policy and
+      // joining time. Attempts already started keep their stored deadline.
+      ...(data.latePolicy === 'fullDuration' || data.latePolicy === 'commonDeadline'
+        ? { late_join_policy: data.latePolicy === 'fullDuration' ? 'full_duration' : 'common_deadline' }
+        : {}),
+      ...(data.joinDeadline !== undefined ? { join_deadline: data.joinDeadline || null } : {}),
       questions: data.questions.map(sanitizeQuizQuestion),
       updated_at: new Date(),
     };

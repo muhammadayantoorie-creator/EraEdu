@@ -23,6 +23,9 @@ interface QuestionAssessmentDraft {
 }
 
 export type ExamTimingMode = 'perQuestion' | 'overall';
+// 'fullDuration': each student gets the whole exam time from their own start.
+// 'commonDeadline': everyone finishes at scheduled start + exam time.
+export type LateJoinPolicy = 'fullDuration' | 'commonDeadline';
 export const MAX_EXAM_MINUTES = 600;
 export const MIN_QUESTION_SECONDS = 10;
 export const MAX_QUESTION_SECONDS = 3600;
@@ -35,6 +38,9 @@ export interface ExamAssessmentDraft {
   // 'overall': one timer of overallMinutes for the whole exam.
   timingMode?: ExamTimingMode;
   overallMinutes?: number;
+  // Scheduled exams: how late students are timed, and when joining closes.
+  latePolicy?: LateJoinPolicy | '';
+  joinDeadline?: string | null;
   cameraMonitoring: boolean;
   violationLimit: number;
   questions: ExamQuestionDraft[];
@@ -154,6 +160,33 @@ function normalizeManualQuestion(
   };
 }
 
+// Scheduled exams need a late-joining policy and a last joining time. The
+// joining window is inclusive and starts at the scheduled start; with a
+// common deadline it must close before the exam ends. Unscheduled exams have
+// no joining window. Returns the fields to send.
+export function validateJoiningPolicy(
+  scheduledStart: string | null,
+  latePolicy: LateJoinPolicy | '' | undefined,
+  joinDeadline: string | null | undefined,
+  durationMinutes: number,
+): { latePolicy?: LateJoinPolicy; joinDeadline: string | null } {
+  if (!scheduledStart) {
+    return { ...(latePolicy ? { latePolicy } : {}), joinDeadline: null };
+  }
+  if (latePolicy !== 'fullDuration' && latePolicy !== 'commonDeadline') {
+    throw new Error('Choose a late-joining policy for this scheduled exam');
+  }
+  if (!joinDeadline) throw new Error('Set the last joining time for this scheduled exam');
+  const start = Date.parse(scheduledStart);
+  const join = Date.parse(joinDeadline);
+  if (Number.isNaN(join)) throw new Error('The last joining time is not a valid date');
+  if (join < start) throw new Error('The last joining time cannot be before the scheduled start time');
+  if (latePolicy === 'commonDeadline' && join >= start + durationMinutes * 60_000) {
+    throw new Error('With a Common Exam Deadline, the last joining time must be before the exam ends (scheduled start + exam duration)');
+  }
+  return { latePolicy, joinDeadline };
+}
+
 export function buildExamPayload(
   draft: ExamAssessmentDraft,
   selectedBankIds: string[],
@@ -184,15 +217,19 @@ export function buildExamPayload(
     throw new Error(`The question timers add up to more than ${MAX_EXAM_MINUTES / 60} hours. Shorten some questions or use a whole-exam timer.`);
   }
 
+  const timeLimit = timingMode === 'overall'
+    ? draft.overallMinutes as number
+    : Math.max(1, Math.ceil(totalSeconds / 60));
+  const joining = validateJoiningPolicy(draft.scheduledStart, draft.latePolicy, draft.joinDeadline, timeLimit);
+
   return {
     title: draft.title.trim(),
     description: draft.description || '',
     courseId: draft.courseId,
     scheduledStart: draft.scheduledStart,
+    ...joining,
     timingMode,
-    timeLimit: timingMode === 'overall'
-      ? draft.overallMinutes as number
-      : Math.max(1, Math.ceil(totalSeconds / 60)),
+    timeLimit,
     cameraMonitoring: draft.cameraMonitoring,
     violationLimit: draft.violationLimit,
     ...(isEditing ? {} : { bankQuestionIds: [...activeBankIds] }),

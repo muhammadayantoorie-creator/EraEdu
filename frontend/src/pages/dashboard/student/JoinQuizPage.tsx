@@ -129,6 +129,11 @@ const JoinQuizPage = () => {
     setShowCameraModal(true);
   };
 
+  // Joining closed at the teacher's last joining time (not the exam's end).
+  const joinClosedByTeacher = Boolean(quizDetails?.quiz?.joinDeadline
+    && quizDetails.quiz.expiresAt
+    && Date.parse(quizDetails.quiz.expiresAt) === Date.parse(quizDetails.quiz.joinDeadline));
+
   const handleStartQuiz = () => {
     if (quizDetails?.quiz?.alreadySubmitted) {
       toast.error('You have already submitted this exam. Each student has one attempt.');
@@ -332,6 +337,18 @@ const JoinQuizPage = () => {
                   <span>Scheduled: {new Date(quizDetails.quiz.scheduledStart).toLocaleString()}</span>
                 </div>
               )}
+              {!quizDetails.quiz?.alreadySubmitted && !quizDetails.quiz?.hasActiveAttempt && quizDetails.quiz?.scheduledStart && (
+                <div className="space-y-1 text-sm text-ink-600">
+                  {quizDetails.quiz?.expiresAt && (
+                    <p>Joining closes: <span className="font-medium">{new Date(quizDetails.quiz.expiresAt).toLocaleString()}</span></p>
+                  )}
+                  {quizDetails.quiz?.latePolicy === 'fullDuration' ? (
+                    <p>You get the full {quizDetails.quiz?.durationMinutes} minutes from when you click Start Exam.</p>
+                  ) : quizDetails.quiz?.examEndsAt ? (
+                    <p>Everyone finishes at {new Date(quizDetails.quiz.examEndsAt).toLocaleString()}. If you start late, you get only the remaining time.</p>
+                  ) : null}
+                </div>
+              )}
             </div>
 
             {quizDetails.quiz?.alreadySubmitted ? (
@@ -351,13 +368,15 @@ const JoinQuizPage = () => {
             ) : isExpired && (
               <div className="bg-red-50 border border-red-200 rounded-lg p-4 text-center">
                 <ExclamationCircleIcon className="h-12 w-12 text-red-500 mx-auto mb-2" />
-                <p className="text-lg font-semibold text-red-700">Exam Has Expired</p>
+                <p className="text-lg font-semibold text-red-700">{joinClosedByTeacher ? 'Joining Has Closed' : 'Exam Has Expired'}</p>
                 <p className="text-sm text-red-600 mt-1">
-                  This exam is no longer accessible. The submission window has closed.
+                  {joinClosedByTeacher
+                    ? 'The joining period for this exam has ended, so a new attempt cannot be started.'
+                    : 'This exam is no longer accessible. The submission window has closed.'}
                 </p>
                 {quizDetails.quiz?.expiresAt && (
                   <p className="text-xs text-red-500 mt-2">
-                    Expired at: {new Date(quizDetails.quiz.expiresAt).toLocaleString()}
+                    {joinClosedByTeacher ? 'Joining closed at' : 'Expired at'}: {new Date(quizDetails.quiz.expiresAt).toLocaleString()}
                   </p>
                 )}
               </div>
@@ -400,9 +419,11 @@ const JoinQuizPage = () => {
                     Starting...
                   </span>
                 ) : isExpired ? (
-                  'Exam Expired'
+                  joinClosedByTeacher ? 'Joining Closed' : 'Exam Expired'
                 ) : !canStart ? (
                   'Please Wait...'
+                ) : quizDetails.quiz?.hasActiveAttempt ? (
+                  'Resume Exam'
                 ) : (
                   'Start Exam'
                 )}
