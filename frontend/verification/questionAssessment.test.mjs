@@ -172,3 +172,35 @@ test('whole-exam timing has no preset time: the teacher must set one', () => {
   }
   assert.equal(buildExamPayload(exam(45), [], []).timeLimit, 45);
 });
+
+test('scheduled exams need a late-joining policy and a valid last joining time', () => {
+  const start = '2026-12-20T10:00:00.000Z';
+  const at = (m) => new Date(Date.parse(start) + m * 60_000).toISOString();
+  const exam = (extra) => ({
+    title: 'Final', description: '', courseId: 'course-1', scheduledStart: start,
+    cameraMonitoring: true, violationLimit: 3, timingMode: 'overall', overallMinutes: 30,
+    questions: [{ text: 'Q', questionType: 'shortAnswer', difficulty: 'Easy', timeLimit: 60, points: 1 }],
+    ...extra,
+  });
+  assert.throws(() => buildExamPayload(exam({ joinDeadline: at(10) }), [], []), /Choose a late-joining policy/);
+  assert.throws(() => buildExamPayload(exam({ latePolicy: 'fullDuration', joinDeadline: null }), [], []), /Set the last joining time/);
+  assert.throws(() => buildExamPayload(exam({ latePolicy: 'fullDuration', joinDeadline: at(-1) }), [], []), /before the scheduled start/);
+  assert.throws(() => buildExamPayload(exam({ latePolicy: 'commonDeadline', joinDeadline: at(30) }), [], []), /before the exam ends/);
+
+  const full = buildExamPayload(exam({ latePolicy: 'fullDuration', joinDeadline: at(45) }), [], []);
+  assert.equal(full.latePolicy, 'fullDuration');
+  assert.equal(full.joinDeadline, at(45));
+  const common = buildExamPayload(exam({ latePolicy: 'commonDeadline', joinDeadline: at(10) }), [], []);
+  assert.equal(common.latePolicy, 'commonDeadline');
+  assert.equal(buildExamPayload(exam({ latePolicy: 'commonDeadline', joinDeadline: start }), [], []).joinDeadline, start);
+});
+
+test('an unscheduled exam sends no joining time, and needs no policy', () => {
+  const payload = buildExamPayload({
+    title: 'Open', description: '', courseId: 'course-1', scheduledStart: null, cameraMonitoring: true, violationLimit: 3,
+    latePolicy: '', joinDeadline: '2026-12-20T10:10:00.000Z',
+    questions: [{ text: 'Q', questionType: 'shortAnswer', difficulty: 'Easy', timeLimit: 60, points: 1 }],
+  }, [], []);
+  assert.equal(payload.joinDeadline, null);
+  assert.equal('latePolicy' in payload, false);
+});
